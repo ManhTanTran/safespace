@@ -21,8 +21,8 @@
     },
     {
       "path": "README.md",
-      "size": 3504,
-      "sha256": "79c5e0d7ed77574cb1e368e15655d8b2cc1c0d93e47f6367e0193ae8512c572c"
+      "size": 3783,
+      "sha256": "bbf50228f96c6771d17f07c086c90f1d7f069ae66f6af1ba237cf242494194ea"
     },
     {
       "path": "backend/.gitkeep",
@@ -71,8 +71,8 @@
     },
     {
       "path": "docs/GITHUB_SETUP.md",
-      "size": 622,
-      "sha256": "50f88c1f4dc6fd12b7969450b9a2fec300f33ad927ee4ab704917a2e3d38eac2"
+      "size": 1484,
+      "sha256": "794ad568392ddbd15631249577047d40f565eea29652eaf21d07746538642c28"
     },
     {
       "path": "docs/OPEN_DECISIONS.md",
