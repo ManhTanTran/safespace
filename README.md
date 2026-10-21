@@ -20,7 +20,17 @@
 4. Thay `null` còn thiếu trong `ml-service/model_bundle/model_manifest.draft.json` sau khi tải checkpoint gốc từ Kaggle và tính SHA-256.
 5. Review `docs/STATE_MACHINE.md` và `docs/ERD.mmd`; chốt policy clause IDs và bộ role.
 6. Chạy kiểm tra hợp đồng: `python -m pip install -r requirements-contracts.txt` và `python -m pytest -q`.
-7. Sau khi chốt quyền truy cập, tạo remote GitHub repo (`safespace` private/public tùy nhóm), đẩy *mã và tài liệu*, **không đẩy weights/secrets/dữ liệu nhạy cảm**.
+7. Dùng repository Private `ManhTanTran/safespace`; làm việc qua feature branch và Pull Request, chỉ đẩy *mã và tài liệu*, **không đẩy weights/secrets/dữ liệu nhạy cảm**.
+
+## Clone và chạy kiểm tra cục bộ (Windows)
+
+```powershell
+git clone https://github.com/ManhTanTran/safespace.git
+cd safespace
+py -3.11 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements-contracts.txt
+.\.venv\Scripts\python.exe -m pytest -q
+```
 
 ## Repo đề xuất
 
