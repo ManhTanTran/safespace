@@ -1,0 +1,32 @@
+# CANDIDATE — validation-derived thresholds; not policy approved for activation.
+policy_id: safespace-routing-v1-candidate
+status: DRAFT_NOT_APPROVED
+activation_allowed: false
+source:
+  model_run_id: '20261012T144924Z_e7ad34e4'
+  metric_file: validation_metrics.txt
+  method: per-label F1 selection on held-out validation of Jigsaw training source
+schema:
+  labels: [toxic, severe_toxic, obscene, threat, insult, identity_hate]
+  score_type: sigmoid_score
+thresholds:
+  toxic: 0.55
+  severe_toxic: 0.25
+  obscene: 0.50
+  threat: 0.20
+  insult: 0.50
+  identity_hate: 0.30
+routing:
+  invalid_inference: PENDING
+  on_any_flagged_label: HOLD
+  otherwise: PUBLISH
+  manual_review_on_failure: true
+  high_priority_labels: [severe_toxic, threat, identity_hate]
+  note: Labels are predictions; HOLD means needs moderation, not violation.
+quality_gate:
+  harmful_recall_target: 0.85
+  review_rate_cap_target: 0.30
+  measured_on_locked_policy_test: null
+  approved_by: null
+  approved_at_utc: null
+  note: Goals may conflict; publish trade-off instead of forcing PUBLISH.

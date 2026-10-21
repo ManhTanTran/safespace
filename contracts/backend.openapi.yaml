@@ -1,0 +1,195 @@
+openapi: 3.0.3
+info:
+  title: SafeSpace Business API
+  version: 0.1.0-draft
+  description: >
+    Endpoint names follow Architecture v2.0 page 14. Authentication and role enforcement are server-side.
+servers:
+  - url: http://backend:8000
+paths:
+  /api/comments:
+    post:
+      summary: Accept a comment and attempt synchronous ML+route
+      operationId: submitComment
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: {type: string, minLength: 1, maxLength: 128}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SubmitComment'
+      responses:
+        '201':
+          description: Comment persisted and routing applied
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CommentStatus'}
+        '202':
+          description: Comment persisted; analysis pending or ML failed; NOT published
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CommentStatus'}
+        '409': {description: Idempotency key reused with different payload}
+        '422': {description: Invalid input}
+        '503': {description: Could not persist comment/job durably}
+  /api/comments/{comment_id}:
+    parameters:
+      - name: comment_id
+        in: path
+        required: true
+        schema: {type: string}
+    get:
+      summary: Get comment/status per author or moderator permission
+      operationId: getComment
+      responses:
+        '200':
+          description: Authorized comment status
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CommentStatus'}
+        '403': {description: Access denied}
+        '404': {description: Not found or not disclosable}
+  /api/moderation/queue:
+    get:
+      summary: Moderator-only paginated review queue
+      operationId: listReviewQueue
+      parameters:
+        - {name: cursor, in: query, schema: {type: string}}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 100, default: 20}}
+      responses:
+        '200':
+          description: Page of review cases
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ReviewQueuePage'}
+        '403': {description: Moderator access required}
+  /api/moderation/cases/{case_id}:
+    parameters:
+      - {name: case_id, in: path, required: true, schema: {type: string}}
+    get:
+      summary: Moderator sees source snapshot, prediction, routing, policy and brief status
+      operationId: getModerationCase
+      responses:
+        '200': {description: Case details; explicit schema to be finalized in Sprint 2}
+        '403': {description: Moderator access required}
+  /api/moderation/cases/{case_id}/decision:
+    parameters:
+      - {name: case_id, in: path, required: true, schema: {type: string}}
+      - {name: Idempotency-Key, in: header, required: true, schema: {type: string}}
+    post:
+      summary: Human moderator decision; use expected_version optimistic locking
+      operationId: decideCase
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ModerationDecision'}
+      responses:
+        '200': {description: Versioned decision and visibility committed with audit}
+        '403': {description: Moderator access required}
+        '409': {description: Expected version or idempotency conflict}
+  /api/moderation/cases/{case_id}/brief:
+    parameters:
+      - {name: case_id, in: path, required: true, schema: {type: string}}
+    post:
+      summary: Queue async brief; do not block human review
+      operationId: requestModeratorBrief
+      responses:
+        '202': {description: Brief job queued/deduplicated}
+        '403': {description: Moderator access required}
+  /api/moderation/briefs/{brief_id}:
+    parameters:
+      - {name: brief_id, in: path, required: true, schema: {type: string}}
+    get:
+      operationId: getModeratorBrief
+      responses:
+        '200': {description: QUEUED/PROCESSING/COMPLETED/FAILED brief}
+  /api/comments/{comment_id}/appeals:
+    parameters:
+      - {name: comment_id, in: path, required: true, schema: {type: string}}
+    post:
+      operationId: createAppeal
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AppealRequest'}
+      responses:
+        '201': {description: Appeal submitted by comment owner}
+        '403': {description: Author access required}
+        '409': {description: Duplicate active appeal}
+  /api/moderation/appeals:
+    get:
+      operationId: listModerationAppeals
+      responses:
+        '200': {description: Moderator appeal queue}
+  /api/moderation/appeals/{appeal_id}/resolve:
+    parameters:
+      - {name: appeal_id, in: path, required: true, schema: {type: string}}
+    post:
+      operationId: resolveModerationAppeal
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AppealResolution'}
+      responses:
+        '200': {description: Appeal resolution with immutable prior decision}
+        '409': {description: Conflict}
+components:
+  schemas:
+    SubmitComment:
+      type: object
+      required: [body]
+      properties:
+        body: {type: string, minLength: 1, maxLength: 5000}
+    CommentStatus:
+      type: object
+      required: [comment_id, content_status, analysis_status, content_version]
+      properties:
+        comment_id: {type: string}
+        content_status: {type: string, enum: [PENDING, PUBLISHED, HELD, HIDDEN]}
+        analysis_status: {type: string, enum: [PENDING, COMPLETED, FAILED]}
+        content_version: {type: integer, minimum: 1}
+        routing_reason: {type: string, nullable: true}
+        prediction_id: {type: string, nullable: true}
+    ReviewQueuePage:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [case_id, priority, review_status]
+            properties:
+              case_id: {type: string}
+              priority: {type: number}
+              review_status: {type: string, enum: [OPEN, IN_REVIEW, NEEDS_FURTHER_REVIEW, RESOLVED]}
+        next_cursor: {type: string, nullable: true}
+    ModerationDecision:
+      type: object
+      additionalProperties: false
+      required: [action, reason, expected_version]
+      properties:
+        action: {type: string, enum: [APPROVE, HIDE, FURTHER_REVIEW]}
+        reason: {type: string, minLength: 1}
+        expected_version: {type: integer, minimum: 0}
+        policy_clause_ids: {type: array, items: {type: string}}
+    AppealRequest:
+      type: object
+      required: [decision_id, reason]
+      properties:
+        decision_id: {type: string}
+        reason: {type: string, minLength: 1}
+    AppealResolution:
+      type: object
+      required: [action, reason, expected_version]
+      properties:
+        action: {type: string, enum: [ACCEPT, REJECT]}
+        reason: {type: string, minLength: 1}
+        expected_version: {type: integer, minimum: 0}

@@ -1,0 +1,59 @@
+{
+  "manifest_version": "0.1.0",
+  "status": "DRAFT_NOT_APPROVED",
+  "activation_allowed": false,
+  "release_id": null,
+  "source_run_id": "20261012T144924Z_e7ad34e4",
+  "base_model": "distilbert-base-uncased",
+  "architecture": "DistilBertForSequenceClassification",
+  "task": "english_multi_label_toxicity",
+  "num_labels": 6,
+  "label_order": [
+    "toxic",
+    "severe_toxic",
+    "obscene",
+    "threat",
+    "insult",
+    "identity_hate"
+  ],
+  "scores": {
+    "type": "sigmoid_score",
+    "calibrated": false,
+    "domain": [
+      0.0,
+      1.0
+    ]
+  },
+  "artifacts": {
+    "model_file": null,
+    "model_sha256": null,
+    "tokenizer_dir": null,
+    "tokenizer_manifest_sha256": null
+  },
+  "inference": {
+    "max_length_tokens": null,
+    "truncation_policy": "DO_NOT_SILENTLY_TRUNCATE",
+    "preprocessing_version": null,
+    "batch_size_default": null
+  },
+  "reproducibility": {
+    "data_source": "Jigsaw Toxic Comment Classification (train source)",
+    "data_sha256": "59046551e4723d37993933a629d9de4bef9dd5b3adb9ed6b41ac7932ffae2eb1",
+    "training_code_commit": null,
+    "python_version": null,
+    "torch_version": null,
+    "transformers_version": null
+  },
+  "internal_heldout_reference": {
+    "n_test": 15928,
+    "macro_f1_0_5": 0.6615347546075148,
+    "macro_f1_val_thresholds": 0.677757780785431,
+    "macro_ap": 0.7204231597094707
+  },
+  "policy_candidate_ref": "config/routing_policy_v1.candidate.yaml",
+  "caveats": [
+    "Weights not included. Manifest is not deployable until hash/paths/max_length are verified.",
+    "Jigsaw internal heldout is NOT an independent Detoxify benchmark.",
+    "Route-level recall/review targets have not been verified."
+  ]
+}

@@ -1,0 +1,20 @@
+{
+  "schema_version": "1.0.0",
+  "task": "english_multi_label_toxicity",
+  "model_family": "distilbert-base-uncased",
+  "labels": [
+    "toxic",
+    "severe_toxic",
+    "obscene",
+    "threat",
+    "insult",
+    "identity_hate"
+  ],
+  "score_type": "sigmoid_score",
+  "calibrated": false,
+  "score_range": [
+    0.0,
+    1.0
+  ],
+  "note": "No explicit safe label; raw sigmoid score is not a calibrated probability."
+}

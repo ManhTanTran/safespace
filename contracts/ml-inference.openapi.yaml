@@ -1,0 +1,91 @@
+openapi: 3.0.3
+info:
+  title: SafeSpace Internal ML Inference API
+  version: 0.1.0-draft
+  description: >
+    Draft based on Architecture v2.0 p.14. Internal network only; not a moderation decision service.
+servers:
+  - url: http://ml-service:8001
+paths:
+  /infer:
+    post:
+      operationId: inferToxicity
+      summary: Classify one English comment into six Jigsaw toxicity scores
+      description: >
+        Text is untrusted. Do not silently truncate. Reject too-long input or apply separately validated chunk strategy.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InferRequest'
+      responses:
+        '200':
+          description: Prediction (not a policy decision)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InferResponse'
+        '422':
+          description: Invalid input, unsupported length
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServiceError'
+        '503':
+          description: Model or release unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServiceError'
+  /health/live:
+    get:
+      responses:
+        '200': {description: Inference process is alive}
+  /health/ready:
+    get:
+      responses:
+        '200': {description: Exact model bundle loaded and smoke inference passed}
+        '503': {description: Bundle missing, checksum failed, or model not ready}
+components:
+  schemas:
+    InferRequest:
+      type: object
+      additionalProperties: false
+      required: [request_id, comment_text, content_version, expected_release_id]
+      properties:
+        request_id: {type: string, minLength: 1}
+        comment_text: {type: string, minLength: 1, maxLength: 5000, description: 'Provisional character cap; requires approval'}
+        content_version: {type: integer, minimum: 1}
+        expected_release_id: {type: string, minLength: 1}
+    ToxicityScores:
+      type: object
+      additionalProperties: false
+      required: [toxic, severe_toxic, obscene, threat, insult, identity_hate]
+      properties:
+        toxic: {type: number, minimum: 0, maximum: 1}
+        severe_toxic: {type: number, minimum: 0, maximum: 1}
+        obscene: {type: number, minimum: 0, maximum: 1}
+        threat: {type: number, minimum: 0, maximum: 1}
+        insult: {type: number, minimum: 0, maximum: 1}
+        identity_hate: {type: number, minimum: 0, maximum: 1}
+    InferResponse:
+      type: object
+      additionalProperties: false
+      required: [request_id, content_version, release_id, score_type, scores, inference_latency_ms]
+      properties:
+        request_id: {type: string}
+        content_version: {type: integer}
+        release_id: {type: string}
+        score_type: {type: string, enum: [sigmoid_score]}
+        calibrated: {type: boolean, enum: [false]}
+        scores:
+          $ref: '#/components/schemas/ToxicityScores'
+        inference_latency_ms: {type: number, minimum: 0}
+    ServiceError:
+      type: object
+      required: [code, message, request_id]
+      properties:
+        code: {type: string}
+        message: {type: string}
+        request_id: {type: string}

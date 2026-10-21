@@ -1,0 +1,108 @@
+erDiagram
+    USERS ||--o{ COMMENTS : authors
+    COMMENTS ||--o{ COMMENT_VERSIONS : has
+    COMMENT_VERSIONS ||--o{ PREDICTIONS : evaluated_by
+    MODEL_RELEASES ||--o{ PREDICTIONS : records
+    PREDICTIONS ||--o{ ROUTING_DECISIONS : produces
+    POLICY_VERSIONS ||--o{ ROUTING_DECISIONS : applies
+    COMMENTS ||--o{ MODERATION_CASES : may_create
+    MODERATION_CASES ||--o{ MODERATION_DECISIONS : decided_by
+    MODERATION_DECISIONS ||--o{ APPEALS : challenged_by
+    MODERATION_CASES ||--o{ BRIEF_JOBS : requests
+    BRIEF_JOBS ||--o| MODERATOR_BRIEFS : results_in
+    COMMENTS ||--o{ AUDIT_EVENTS : traced_in
+    COMMENTS ||--o{ ANALYSIS_JOBS : processes
+
+    USERS {
+      uuid id PK
+      string role
+      string account_status
+    }
+    COMMENTS {
+      uuid id PK
+      uuid author_id FK
+      string visibility
+      uuid current_version_id FK
+      int row_version
+      datetime created_at
+    }
+    COMMENT_VERSIONS {
+      uuid id PK
+      uuid comment_id FK
+      int version_no
+      text body
+      string text_hash
+    }
+    PREDICTIONS {
+      uuid id PK
+      uuid content_version_id FK
+      string release_id FK
+      json six_scores
+      string score_type
+      datetime analyzed_at
+    }
+    MODEL_RELEASES {
+      string id PK
+      string manifest_sha256
+      bool active
+    }
+    POLICY_VERSIONS {
+      string id PK
+      json rules
+      string checksum
+    }
+    ROUTING_DECISIONS {
+      uuid id PK
+      uuid prediction_id FK
+      string policy_version FK
+      string route
+      json rule_ids
+    }
+    ANALYSIS_JOBS {
+      uuid id PK
+      uuid comment_version_id FK
+      string state
+      int attempt
+      datetime lease_until
+    }
+    MODERATION_CASES {
+      uuid id PK
+      uuid comment_id FK
+      string status
+      string source
+      int row_version
+      int priority
+    }
+    MODERATION_DECISIONS {
+      uuid id PK
+      uuid case_id FK
+      uuid moderator_id FK
+      string action
+      text reason
+      uuid supersedes_id FK
+    }
+    APPEALS {
+      uuid id PK
+      uuid decision_id FK
+      uuid author_id FK
+      string status
+    }
+    BRIEF_JOBS {
+      uuid id PK
+      uuid case_id FK
+      string snapshot_key
+      string state
+    }
+    MODERATOR_BRIEFS {
+      uuid id PK
+      uuid job_id FK
+      json validated_brief
+      string validation_status
+    }
+    AUDIT_EVENTS {
+      uuid id PK
+      uuid comment_id FK
+      uuid actor_id
+      string event
+      datetime created_at
+    }

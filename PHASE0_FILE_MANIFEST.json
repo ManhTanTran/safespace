@@ -1,0 +1,148 @@
+{
+  "package": "SafeSpace Phase-0 GitHub-ready",
+  "status": "DRAFT_NOT_APPROVED",
+  "file_count": 28,
+  "notes": "Manifest excludes itself; before push verify repository privacy and staged paths.",
+  "files": [
+    {
+      "path": ".env.example",
+      "size": 297,
+      "sha256": "ae8f1d86f20defc724f497bccd3f49854d7b9538ad61777e14706e97c85e40e2"
+    },
+    {
+      "path": ".github/workflows/contracts.yml",
+      "size": 326,
+      "sha256": "f2cb74dc7d1fed218ec475f44faa852cbc2253fd0a22f9ab5db72fda18f03ce8"
+    },
+    {
+      "path": ".gitignore",
+      "size": 738,
+      "sha256": "b081b6330acdfbf06a6a259f8e13e289cfb159a765d28bd1dfdabaa3eed0b852"
+    },
+    {
+      "path": "README.md",
+      "size": 3504,
+      "sha256": "79c5e0d7ed77574cb1e368e15655d8b2cc1c0d93e47f6367e0193ae8512c572c"
+    },
+    {
+      "path": "backend/.gitkeep",
+      "size": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "backend/app/.gitkeep",
+      "size": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "config/routing_policy_v1.candidate.yaml",
+      "size": 1064,
+      "sha256": "dd90c5a9d375dcbb9ef5eadf2de23a5f8b71026206777f1bc1c53defbb3db2a6"
+    },
+    {
+      "path": "contracts/backend.openapi.yaml",
+      "size": 7287,
+      "sha256": "a5881034d1d7dfae7838692285d034ebf8c26dde1e22935163986b57c97670c1"
+    },
+    {
+      "path": "contracts/label_schema.v1.json",
+      "size": 419,
+      "sha256": "ee38c5f7327ccc0baafd1838feafcdeda279b7de839cad0f2fafef86e93b7f2b"
+    },
+    {
+      "path": "contracts/ml-inference.openapi.yaml",
+      "size": 3339,
+      "sha256": "0ea766b1357171057cc269f03734fd433fef3eafa96493001d5800126e16b5ac"
+    },
+    {
+      "path": "docs/ARCHITECTURE_TRACEABILITY.md",
+      "size": 1769,
+      "sha256": "560628640e741e605bf1a4902a295eedd52174e89481bf6defdfb250dc0ddfbc"
+    },
+    {
+      "path": "docs/ERD.mmd",
+      "size": 2466,
+      "sha256": "d545ed8739e1607d4228cc0a23716641b5105a359f43ec60f912f53691150ab2"
+    },
+    {
+      "path": "docs/GITHUB_PRIVATE_PUBLISH_WINDOWS.md",
+      "size": 4240,
+      "sha256": "270b9c917c11833982ef9f2c98b6c6b91db832f8acbb4314e8021095055874bb"
+    },
+    {
+      "path": "docs/GITHUB_SETUP.md",
+      "size": 622,
+      "sha256": "50f88c1f4dc6fd12b7969450b9a2fec300f33ad927ee4ab704917a2e3d38eac2"
+    },
+    {
+      "path": "docs/OPEN_DECISIONS.md",
+      "size": 2066,
+      "sha256": "941adaec7b2a161b39ed931c74782d350f5d6938688836c8a872a42502455a5c"
+    },
+    {
+      "path": "docs/PHASE0_CHECKLIST.md",
+      "size": 2282,
+      "sha256": "7774e49b5273b46c1c19a6ca249a21119def661c92fcee0b93795d8c1a8be57e"
+    },
+    {
+      "path": "docs/RBAC_DRAFT.md",
+      "size": 1073,
+      "sha256": "9e1a89e68557efd4ef8c532ad4ae8d8f0f7c6f762496feb773c23e0eb0e213e2"
+    },
+    {
+      "path": "docs/STATE_MACHINE.md",
+      "size": 2722,
+      "sha256": "a3b2759449a2fc06869f26d8b28a9a440e5d958aa3991003cedea9b02d82f641"
+    },
+    {
+      "path": "frontend/.gitkeep",
+      "size": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "infra/.gitkeep",
+      "size": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "llm-worker/.gitkeep",
+      "size": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "ml-pipeline/.gitkeep",
+      "size": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "ml-service/.gitkeep",
+      "size": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "ml-service/model_bundle/model_manifest.draft.json",
+      "size": 1694,
+      "sha256": "f3e3accaea05e5eb3c811defc67131dc74cf45bfd5644aed2793030395231715"
+    },
+    {
+      "path": "requirements-contracts.txt",
+      "size": 44,
+      "sha256": "71de2a9ed235c8a0df91e810a5459a52ba116f256b5ea12c355d3fa3ee65da46"
+    },
+    {
+      "path": "scripts/publish_private_github.ps1",
+      "size": 2657,
+      "sha256": "a251bcdc8d047efcfe704623286b14b2166f4a1824c9a47c21052d7f9d373d14"
+    },
+    {
+      "path": "scripts/validate_phase0.py",
+      "size": 1689,
+      "sha256": "ba715180ba7ae1fbb7e0b200f405632dfce5a40e87dd87b66946512c55da2664"
+    },
+    {
+      "path": "tests/contracts/test_phase0.py",
+      "size": 2484,
+      "sha256": "53a88cd7addf6136fd582dfa35518f372ca542a8c1e4119f16fc847c7fd6d9a1"
+    }
+  ]
+}
