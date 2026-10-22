@@ -4,8 +4,8 @@
 
 | Bước | Deliverable | Trạng thái | Definition of Done |
 | --- | --- | --- | --- |
-| 0.1 | Monorepo scaffold | DRAFT LOCALLY | Thư mục nhất quán, `.gitignore`, README; repository GitHub remote và access chưa chốt |
-| 0.2 | Model bundle manifest | DRAFT, BLOCKED | Lấy đúng weights/tokenizer từ run Kaggle; hash/label order/tokenization/max_length được xác minh; không ghi null |
+| 0.1 | Monorepo scaffold | READY, ACCESS REVIEW PENDING | Monorepo, `.gitignore`, README và remote Private đã có; ruleset `protect-main` yêu cầu PR, 1 approval và check `contracts`; collaborator list chưa xác minh |
+| 0.2 | Model bundle manifest and local inference verification | VERIFIED DRAFT, PENDING REVIEW | Source run, notebook preprocessing, weights/tokenizer hashes, six labels, CPU inference, integrity rejection, and contract response verified; keep inactive until review |
 | 0.3 | Routing config/policy | DRAFT, BLOCKED | Chốt clause IDs; lựa chọn validation, đo harmful recall + review workload; không tune test |
 | 0.4 | ML/backend API contracts | DRAFT, REVIEW | Backend và ML cùng duyệt request/response/errors/version; contract test đạt |
 | 0.5 | State machine + ERD | DRAFT, REVIEW | Frontend và backend thống nhất trạng thái; khóa/ràng buộc DB và transition table được duyệt |
@@ -13,8 +13,9 @@
 
 ## Checklist quyết định bắt buộc trước Sprint 1
 
-- [ ] Repo GitHub / organization, tên, visibility và người có quyền write đã thống nhất.
-- [ ] Checkpoint Kaggle DistilBERT được tải, kiểm tra path, SHA-256, tokenizer, 6 nhãn, max_length.
+- [x] Repo GitHub `ManhTanTran/safespace` tồn tại ở chế độ Private; ruleset yêu cầu PR, 1 approval và check `contracts`.
+- [ ] Xác minh danh sách collaborator và người có quyền write.
+- [x] Checkpoint Kaggle DistilBERT được tải và kiểm tra path, SHA-256, tokenizer, 6 nhãn, preprocessing/max_length; xem `docs/model-bundle-verification-20261022.md`.
 - [ ] Routing policy validation candidate được kiểm tra, chưa tự động chấp nhận điều kiện ≥85% recall + ≤30% review.
 - [ ] Policy text + clause IDs được moderator/backend duyệt.
 - [ ] State machine và contracts OpenAPI được các nhóm API, ML, UI chấp thuận.

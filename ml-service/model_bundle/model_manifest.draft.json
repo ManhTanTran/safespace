@@ -1,12 +1,10 @@
 {
-  "manifest_version": "0.1.0",
-  "status": "DRAFT_NOT_APPROVED",
-  "activation_allowed": false,
-  "release_id": null,
+  "manifest_version": "1.0.0",
+  "status": "VERIFIED_DRAFT",
+  "release_id": "safespace-distilbert-20261012T144924Z_e7ad34e4-draft1",
   "source_run_id": "20261012T144924Z_e7ad34e4",
-  "base_model": "distilbert-base-uncased",
+  "base_model": "distilbert/distilbert-base-uncased",
   "architecture": "DistilBertForSequenceClassification",
-  "task": "english_multi_label_toxicity",
   "num_labels": 6,
   "label_order": [
     "toxic",
@@ -16,44 +14,116 @@
     "insult",
     "identity_hate"
   ],
-  "scores": {
-    "type": "sigmoid_score",
-    "calibrated": false,
-    "domain": [
-      0.0,
-      1.0
-    ]
+  "score_type": "sigmoid_score",
+  "calibrated": false,
+  "max_length_tokens": 256,
+  "preprocessing_version": "safespace.raw-comment-distilbert-tokenize.v1",
+  "preprocessing_verified": true,
+  "preprocessing": {
+    "notebook_sha256": "cb93201e647adf552a42dd06d2e0b71dbc361515c7905f3e1d9a833958973a3d",
+    "notebook_filename": "distilbert.ipynb",
+    "run_id_found_in_saved_outputs": true,
+    "base_model": "distilbert/distilbert-base-uncased",
+    "max_length_tokens": 256,
+    "tokenizer": "AutoTokenizer with use_fast=True",
+    "training_padding": "dynamic padding to longest sequence in each batch",
+    "training_truncation": "enabled at MAX_LENGTH=256",
+    "training_text_source": "raw comment_text column; no train-time text transform before tokenizer",
+    "dedup_normalization": "NFKC, whitespace collapse, strip, and casefold only for duplicate detection",
+    "serving_policy": "preserve submitted text and reject tokenized input longer than max_length_tokens",
+    "verified": true
   },
-  "artifacts": {
-    "model_file": null,
-    "model_sha256": null,
-    "tokenizer_dir": null,
-    "tokenizer_manifest_sha256": null
+  "model_sha256": "03b8809bf11b2c516e3f74fb0b454eeab02953510cf4da179ed96f3678c5a250",
+  "trusted_source_sha256": {
+    "results.zip": "832221c371e62ffcb77564dace0ec589b815b5311d3366d941bd69052cb292c0",
+    "config.json": "c3896a70f76d40ca88afc2380dac2397d45fd6f47b7f7dad398b8c019b683f83",
+    "model.safetensors": "03b8809bf11b2c516e3f74fb0b454eeab02953510cf4da179ed96f3678c5a250",
+    "tokenizer.json": "851ca67100d372ca3ae031a6abd168f53489eebfd7d89523f35c5c9b4d372c3c",
+    "tokenizer_config.json": "e1c2a61a99bda00f6c55303a210b30e2f92dcf8b555e215812e2eb583e177ffd"
+  },
+  "tokenizer_checksums": {
+    "tokenizer.json": "851ca67100d372ca3ae031a6abd168f53489eebfd7d89523f35c5c9b4d372c3c",
+    "tokenizer_config.json": "e1c2a61a99bda00f6c55303a210b30e2f92dcf8b555e215812e2eb583e177ffd"
+  },
+  "tokenizer_files": [
+    "tokenizer.json",
+    "tokenizer_config.json"
+  ],
+  "dependency_versions": {
+    "python": "3.10.11",
+    "platform": "Windows-10-10.0.26200-SP0",
+    "torch": "2.12.1+cpu",
+    "transformers": "4.57.6",
+    "tokenizers": "0.22.2",
+    "safetensors": "0.8.0",
+    "numpy": "2.2.6"
+  },
+  "training_metadata": {
+    "selected_epoch": 2,
+    "selection_criterion": "macro_average_precision_on_validation",
+    "training_environment": {
+      "python": "3.13.15",
+      "platform": "Linux-6.18.48+-x86_64-with-glibc2.39",
+      "torch": "2.11.0+cu128",
+      "transformers": "5.16.1",
+      "numpy": "2.1.3",
+      "pandas": "2.3.3",
+      "sklearn": "1.6.1",
+      "gpu": "Tesla T4",
+      "cuda_version": "12.8",
+      "utc_created": "2026-10-12T14:49:24.299564+00:00",
+      "run_id": "20261012T144924Z_e7ad34e4",
+      "stratifier_available": false
+    },
+    "training_config_sha256": "59af5343cbfc6c2b4dbf8c24fba6452869f34b7ebdc4bc716cb8a3ce79fe1d46",
+    "source_artifact_manifest_sha256": "57f169faf226ade8fe6d220a38efd2d0689bc7df01856aefe7c8254b46bb8220",
+    "training_notebook": {
+      "notebook_sha256": "cb93201e647adf552a42dd06d2e0b71dbc361515c7905f3e1d9a833958973a3d",
+      "notebook_filename": "distilbert.ipynb",
+      "run_id_found_in_saved_outputs": true,
+      "base_model": "distilbert/distilbert-base-uncased",
+      "max_length_tokens": 256,
+      "tokenizer": "AutoTokenizer with use_fast=True",
+      "training_padding": "dynamic padding to longest sequence in each batch",
+      "training_truncation": "enabled at MAX_LENGTH=256",
+      "training_text_source": "raw comment_text column; no train-time text transform before tokenizer",
+      "dedup_normalization": "NFKC, whitespace collapse, strip, and casefold only for duplicate detection",
+      "serving_policy": "preserve submitted text and reject tokenized input longer than max_length_tokens",
+      "verified": true
+    },
+    "classification_head_shapes": {
+      "classifier.bias": [
+        6
+      ],
+      "classifier.weight": [
+        6,
+        768
+      ],
+      "pre_classifier.bias": [
+        768
+      ],
+      "pre_classifier.weight": [
+        768,
+        768
+      ]
+    },
+    "results_zip_sha256": "832221c371e62ffcb77564dace0ec589b815b5311d3366d941bd69052cb292c0"
+  },
+  "evaluation_reference": {
+    "source": "jigsaw_internal_heldout_from_train",
+    "test_metrics_sha256": "65f14aa5b7d5a1573c60f7cbed3f572c99eeb98d1978ac6b9a307d5fadbc683f",
+    "n_test": 15928,
+    "macro_f1_at_threshold_0_5": 0.6615347546075148,
+    "macro_f1_at_validation_thresholds": 0.677757780785431,
+    "macro_average_precision": 0.7204231597094707,
+    "independent_external_benchmark": false
   },
   "inference": {
-    "max_length_tokens": null,
-    "truncation_policy": "DO_NOT_SILENTLY_TRUNCATE",
-    "preprocessing_version": null,
-    "batch_size_default": null
+    "device_verified": "cpu",
+    "input_character_limit": 5000,
+    "overlength_policy": "reject_without_truncation",
+    "padding": "longest_in_batch",
+    "max_batch_size": 16
   },
-  "reproducibility": {
-    "data_source": "Jigsaw Toxic Comment Classification (train source)",
-    "data_sha256": "59046551e4723d37993933a629d9de4bef9dd5b3adb9ed6b41ac7932ffae2eb1",
-    "training_code_commit": null,
-    "python_version": null,
-    "torch_version": null,
-    "transformers_version": null
-  },
-  "internal_heldout_reference": {
-    "n_test": 15928,
-    "macro_f1_0_5": 0.6615347546075148,
-    "macro_f1_val_thresholds": 0.677757780785431,
-    "macro_ap": 0.7204231597094707
-  },
-  "policy_candidate_ref": "config/routing_policy_v1.candidate.yaml",
-  "caveats": [
-    "Weights not included. Manifest is not deployable until hash/paths/max_length are verified.",
-    "Jigsaw internal heldout is NOT an independent Detoxify benchmark.",
-    "Route-level recall/review targets have not been verified."
-  ]
+  "activation_allowed": false
 }

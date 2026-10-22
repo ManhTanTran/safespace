@@ -10,6 +10,7 @@
 - Khóa hợp đồng **ML six-label** và API nghiệp vụ v0.1 (DRAFT).
 - Định nghĩa một routing policy **ứng viên validation, NOT APPROVED**.
 - Định nghĩa model manifest DRAFT, state transitions và sơ đồ ERD để nhóm backend/ML/frontend cùng review.
+- Phase 0.2 bổ sung script đóng gói, kiểm tra integrity, CPU smoke inference và adapter contract. Bundle đầy đủ chỉ được tạo cục bộ; weights và tokenizer không được đưa vào Git.
 - Chốt các mục P0 tại `docs/OPEN_DECISIONS.md` trước Sprint 1.
 
 ## Bắt đầu từng bước
@@ -17,10 +18,12 @@
 1. Xem `docs/PHASE0_CHECKLIST.md` và `docs/OPEN_DECISIONS.md`.
 2. Review `contracts/ml-inference.openapi.yaml` và `contracts/backend.openapi.yaml` (đặc biệt label order và lỗi).
 3. Review `config/routing_policy_v1.candidate.yaml` và **không kích hoạt** cho sản phẩm khi chưa chạy policy evaluation.
-4. Thay `null` còn thiếu trong `ml-service/model_bundle/model_manifest.draft.json` sau khi tải checkpoint gốc từ Kaggle và tính SHA-256.
+4. Xem [hướng dẫn model bundle](ml-service/model_bundle/README.md) và [verification report](docs/model-bundle-verification-20261022.md). Release hiện vẫn inactive cho đến khi được review.
 5. Review `docs/STATE_MACHINE.md` và `docs/ERD.mmd`; chốt policy clause IDs và bộ role.
 6. Chạy kiểm tra hợp đồng: `python -m pip install -r requirements-contracts.txt` và `python -m pytest -q`.
-7. Dùng repository Private `ManhTanTran/safespace`; làm việc qua feature branch và Pull Request, chỉ đẩy *mã và tài liệu*, **không đẩy weights/secrets/dữ liệu nhạy cảm**.
+7. Dùng repository Private `ManhTanTran/safespace`; làm việc qua feature branch và Pull Request, chỉ đẩy *mã và tài liệu*, **không đẩy weights/secrets/dữ liệu huấn luyện**.
+
+Trước khi commit, stage những file đã review, chạy `python scripts/update_phase0_file_manifest.py`, stage lại `PHASE0_FILE_MANIFEST.json`, rồi chạy `python scripts/verify_phase0_file_manifest.py`. Manifest được tính từ staged Git blob bytes nên không phụ thuộc CRLF/LF trong working tree; CI kiểm tra lại blobs của commit.
 
 ## Clone và chạy kiểm tra cục bộ (Windows)
 
@@ -37,7 +40,7 @@ py -3.11 -m venv .venv
 ```
 frontend/                  # React/TypeScript, chưa tạo app
 backend/                   # Modular monolith FastAPI, chưa có implementation
-ml-service/                # Serving 6 nhãn, chưa có weights
+ml-service/                # Bundle verifier/inference library; weights remain local
 llm-worker/                # Async moderation brief
 ml-pipeline/               # Offline training & evaluation scripts
 contracts/                 # Draft OpenAPI giữa các thành phần
@@ -48,11 +51,11 @@ scripts/                   # Contract validations
 tests/contracts/           # Tests thuần cấu trúc, chưa phải integration/E2E
 ```
 
-## Chưa có trong gói
+## Chưa có trong Git
 
-- **Chưa chứa `model.safetensors`, tokenizer**, nên chưa thể chạy inference thực tế.
+- **Không chứa `model.safetensors` hoặc tokenizer**. Tạo bundle cục bộ từ checkpoint đã cung cấp theo hướng dẫn ML bundle để chạy smoke inference.
 - Chưa có database migrations, FastAPI application, React UI, LLM provider hoặc Docker Compose hoạt động.
-- Chưa quyết định policy câu chữ/clauses chính thức, model release SHA, traffic rate, LLM budget hoặc API public version prefix.
+- Release SHA và preprocessing đã xác minh; model vẫn chưa được phép activate. Chưa quyết định policy câu chữ/clauses chính thức, traffic rate, LLM budget hoặc API public version prefix.
 - Các ngưỡng từ validation Jigsaw **không chứng minh** đạt Recall ≥85% và review ≤30% ở toàn hệ thống.
 
 **Chốt Phase 0:** chỉ chuyển Sprint 1 khi checklist và các quyết định P0 được đánh dấu APPROVED.

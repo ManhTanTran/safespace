@@ -23,7 +23,8 @@ def test_candidate_blocked_until_approved():
     m=load_json('ml-service/model_bundle/model_manifest.draft.json')
     p=load_yaml('config/routing_policy_v1.candidate.yaml')
     assert not m['activation_allowed'] and not p['activation_allowed']
-    assert m['artifacts']['model_sha256'] is None
+    assert m['model_sha256'] == '03b8809bf11b2c516e3f74fb0b454eeab02953510cf4da179ed96f3678c5a250'
+    assert m['preprocessing_verified'] is True
     assert p['quality_gate']['measured_on_locked_policy_test'] is None
 
 
@@ -42,6 +43,16 @@ def test_ml_contract_exact_label_fields():
     for k in LABELS:
         assert s['properties'][k]['minimum']==0
         assert s['properties'][k]['maximum']==1
+
+
+def test_ml_contract_exposes_preprocessing_version_without_changing_body_shape():
+    api=load_yaml('contracts/ml-inference.openapi.yaml')
+    response=api['paths']['/infer']['post']['responses']['200']
+    assert response['headers']['X-Preprocessing-Version']['required'] is True
+    assert response['headers']['X-Preprocessing-Version']['schema']['type']=='string'
+    infer=api['components']['schemas']['InferResponse']
+    assert 'preprocessing_version' not in infer['properties']
+    assert infer['additionalProperties'] is False
 
 
 def test_internal_api_does_not_mutate_comment():
