@@ -6,6 +6,7 @@ import hashlib
 import json
 from pathlib import Path
 import sys
+import zipfile
 
 import pytest
 import yaml
@@ -27,6 +28,12 @@ from safespace_ml.inference import (  # noqa: E402
     InvalidModelOutput,
     validate_comment_texts,
     validate_score_rows,
+)
+from scripts.package_model_bundle import (  # noqa: E402
+    MODEL_FILES,
+    verify_pinned_digest,
+    verify_extracted_run_matches_archive,
+    verify_trusted_source_files,
 )
 
 
@@ -72,12 +79,16 @@ def _write_integrity_fixture(root: Path, *, wrong_labels: bool = False, wrong_ch
         "max_length_tokens": 256,
         "preprocessing_version": "test-only",
         "model_sha256": _sha(payloads["model.safetensors"]),
+        "trusted_source_sha256": {
+            "results.zip": "a" * 64,
+            **{name: _sha(payloads[name]) for name in MODEL_FILES},
+        },
         "tokenizer_checksums": {
             "tokenizer.json": _sha(payloads["tokenizer.json"]),
             "tokenizer_config.json": _sha(payloads["tokenizer_config.json"]),
         },
         "dependency_versions": {"python": "test-only"},
-        "training_metadata": {},
+        "training_metadata": {"results_zip_sha256": "a" * 64},
         "evaluation_reference": {},
         "activation_allowed": False,
     }
@@ -120,6 +131,111 @@ def test_static_bundle_verifier_rejects_wrong_label_mapping(tmp_path):
     _write_integrity_fixture(bundle, wrong_labels=True)
     with pytest.raises(BundleError, match="id2label order"):
         verify_bundle(bundle)
+
+
+@pytest.mark.parametrize("replaced_file", ["config.json", "tokenizer.json"])
+def test_bundle_rejects_replaced_file_after_internal_checksum_is_rewritten(tmp_path, replaced_file):
+    bundle = tmp_path / "rewritten-checksum"
+    _write_integrity_fixture(bundle)
+    replacement = b"substituted payload with a valid new internal checksum"
+    (bundle / replaced_file).write_bytes(replacement)
+    checksums = json.loads((bundle / "checksums.json").read_text(encoding="utf-8"))
+    checksums["files"][replaced_file] = _sha(replacement)
+    (bundle / "checksums.json").write_text(json.dumps(checksums), encoding="utf-8")
+
+    with pytest.raises(BundleError, match="trusted source artifact SHA-256"):
+        verify_bundle(bundle)
+
+
+@pytest.mark.parametrize("replaced_file", ["config.json", "tokenizer.json"])
+def test_rewritten_archive_checksum_cannot_bypass_trusted_source_pin(tmp_path, replaced_file):
+    run_dir = tmp_path / "source-run"
+    checkpoint = run_dir / "best_model"
+    checkpoint.mkdir(parents=True)
+    source_files = {}
+    trusted_digests = {}
+    for name in MODEL_FILES:
+        path = checkpoint / name
+        payload = f"original trusted fixture: {name}".encode("utf-8")
+        path.write_bytes(payload)
+        source_files[name] = path
+        trusted_digests[name] = _sha(payload)
+
+    declared = {
+        f"best_model/{name}": _sha(path.read_bytes())
+        for name, path in source_files.items()
+    }
+    artifact_manifest = run_dir / "artifact_sha256.json"
+    artifact_manifest.write_text(json.dumps(declared), encoding="utf-8")
+
+    replacement = b"substituted artifact with a newly generated internal digest"
+    source_files[replaced_file].write_bytes(replacement)
+    declared[f"best_model/{replaced_file}"] = _sha(replacement)
+    artifact_manifest.write_text(json.dumps(declared), encoding="utf-8")
+    rewritten_manifest = json.loads(artifact_manifest.read_text(encoding="utf-8"))
+    assert rewritten_manifest[f"best_model/{replaced_file}"] == _sha(
+        source_files[replaced_file].read_bytes()
+    )
+
+    with pytest.raises(BundleError, match="trusted SHA-256"):
+        verify_trusted_source_files(source_files, trusted_digests)
+
+
+def test_pinned_results_zip_digest_rejects_a_substituted_archive(tmp_path):
+    archive = tmp_path / "results.zip"
+    original = b"original archive fixture"
+    archive.write_bytes(original)
+    expected = _sha(original)
+    assert verify_pinned_digest(archive, expected, "results.zip") == expected
+    archive.write_bytes(b"changed archive fixture")
+    with pytest.raises(BundleError, match="trusted SHA-256"):
+        verify_pinned_digest(archive, expected, "results.zip")
+
+
+def _source_archive_fixture(tmp_path):
+    run_dir = tmp_path / "safespace_runs" / "test-run"
+    checkpoint = run_dir / "best_model"
+    checkpoint.mkdir(parents=True)
+    payloads = {
+        "best_model/config.json": b"config fixture",
+        "best_model/model.safetensors": b"weight fixture bytes; never loaded",
+        "best_model/tokenizer.json": b"tokenizer fixture",
+        "best_model/tokenizer_config.json": b"tokenizer config fixture",
+        "test_metrics.json": b"metrics fixture",
+    }
+    for relative_name, payload in payloads.items():
+        path = run_dir / relative_name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(payload)
+    declared = {name: _sha(payload) for name, payload in payloads.items()}
+    (run_dir / "artifact_sha256.json").write_text(json.dumps(declared), encoding="utf-8")
+    archive_path = tmp_path / "results.zip"
+    with zipfile.ZipFile(archive_path, "w", compression=zipfile.ZIP_STORED) as archive:
+        for relative_name in [*payloads, "artifact_sha256.json"]:
+            archive.write(run_dir / relative_name, f"safespace_runs/test-run/{relative_name}")
+    return run_dir, archive_path, declared, hashlib.sha256(archive_path.read_bytes()).hexdigest()
+
+
+def test_extracted_run_is_bound_to_the_original_zip(tmp_path):
+    run_dir, archive_path, declared, trusted_zip_sha = _source_archive_fixture(tmp_path)
+    assert verify_extracted_run_matches_archive(
+        run_dir, archive_path, declared, trusted_zip_sha
+    ) == trusted_zip_sha
+
+
+@pytest.mark.parametrize("replaced_file", ["config.json", "tokenizer.json"])
+def test_rewritten_internal_checksum_cannot_hide_run_directory_substitution(tmp_path, replaced_file):
+    run_dir, archive_path, declared, trusted_zip_sha = _source_archive_fixture(tmp_path)
+    path = run_dir / "best_model" / replaced_file
+    path.write_bytes(b"substituted after extraction")
+    declared[f"best_model/{replaced_file}"] = _sha(path.read_bytes())
+    (run_dir / "artifact_sha256.json").write_text(json.dumps(declared), encoding="utf-8")
+    assert declared[f"best_model/{replaced_file}"] == _sha(path.read_bytes())
+
+    with pytest.raises(BundleError, match="differs from original results.zip|artifact_sha256.json|size differs"):
+        verify_extracted_run_matches_archive(
+            run_dir, archive_path, declared, trusted_zip_sha
+        )
 
 
 def test_input_validation_rejects_empty_and_over_contract_limit():

@@ -4,7 +4,7 @@ The repository stores the draft manifest and its schema only. It intentionally e
 
 ## Package on Windows
 
-Keep the extracted run and bundle outside this Git checkout. Use a new destination directory; the packager refuses to overwrite an existing bundle and checks every digest declared by the source run.
+Keep the extracted run and bundle outside this Git checkout. Use a new destination directory; the packager refuses to overwrite an existing bundle. It requires the pinned original `results.zip`, checks the ZIP digest, binds every extracted run file to the corresponding ZIP entry, and checks the four packaged files against independently pinned SHA-256 values. `artifact_sha256.json` is checked as an additional consistency record, not used as the trust root.
 
 ```powershell
 $artifactRoot = 'D:\SafeSpace-Local-Artifacts'
@@ -49,4 +49,4 @@ Deployments should pin an immutable `release_id` and checksum. Rollback means sw
 
 ## Runtime evidence and limits
 
-The verification report records the Windows CPU runtime used for smoke inference. Python 3.11 was not installed on that host, so the checked runtime was Python 3.10.11. Training ran on Python 3.13.15/Linux/CUDA. The supplied checkpoint loaded on the tested Windows CPU dependencies; another Python version or host must be verified independently.
+The verification report records the Windows CPU runtime used for smoke inference. Python 3.11 compatibility must be checked independently before claiming Phase 0.2 complete. Training ran on Python 3.13.15/Linux/CUDA. The supplied checkpoint loaded on the tested Windows CPU dependencies.

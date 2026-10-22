@@ -34,6 +34,13 @@
     "verified": true
   },
   "model_sha256": "03b8809bf11b2c516e3f74fb0b454eeab02953510cf4da179ed96f3678c5a250",
+  "trusted_source_sha256": {
+    "results.zip": "832221c371e62ffcb77564dace0ec589b815b5311d3366d941bd69052cb292c0",
+    "config.json": "c3896a70f76d40ca88afc2380dac2397d45fd6f47b7f7dad398b8c019b683f83",
+    "model.safetensors": "03b8809bf11b2c516e3f74fb0b454eeab02953510cf4da179ed96f3678c5a250",
+    "tokenizer.json": "851ca67100d372ca3ae031a6abd168f53489eebfd7d89523f35c5c9b4d372c3c",
+    "tokenizer_config.json": "e1c2a61a99bda00f6c55303a210b30e2f92dcf8b555e215812e2eb583e177ffd"
+  },
   "tokenizer_checksums": {
     "tokenizer.json": "851ca67100d372ca3ae031a6abd168f53489eebfd7d89523f35c5c9b4d372c3c",
     "tokenizer_config.json": "e1c2a61a99bda00f6c55303a210b30e2f92dcf8b555e215812e2eb583e177ffd"

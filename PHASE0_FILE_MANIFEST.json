@@ -1,8 +1,8 @@
 {
   "package": "SafeSpace Phase 0.2 — DistilBERT model bundle draft",
   "status": "VERIFIED_DRAFT_NOT_APPROVED",
-  "file_count": 39,
-  "notes": "Manifest excludes itself; paths are tracked or non-ignored worktree files. Model weights, tokenizer payloads, datasets, prediction rows, and credentials stay outside Git.",
+  "file_count": 42,
+  "notes": "Manifest excludes itself; sizes and SHA-256 values are computed from staged Git blob bytes. Model weights, tokenizer payloads, datasets, prediction rows, and credentials stay outside Git.",
   "files": [
     {
       "path": ".env.example",
@@ -11,8 +11,8 @@
     },
     {
       "path": ".github/workflows/contracts.yml",
-      "size": 326,
-      "sha256": "f2cb74dc7d1fed218ec475f44faa852cbc2253fd0a22f9ab5db72fda18f03ce8"
+      "size": 385,
+      "sha256": "047a5dad589abbf2d228d74ceb512ee4fb2a1fa06ea751a73cf2aea288eb5402"
     },
     {
       "path": ".gitignore",
@@ -21,8 +21,8 @@
     },
     {
       "path": "README.md",
-      "size": 4221,
-      "sha256": "8c29de56ee137f5896c0d5ae822b9759998a5dd279ef23a3211668048e4d51bb"
+      "size": 4579,
+      "sha256": "b824dcc9bb4ef553af0ecf026b99486b649569db30ce02a224831bcf188497a2"
     },
     {
       "path": "backend/.gitkeep",
@@ -96,8 +96,8 @@
     },
     {
       "path": "docs/model-bundle-verification-20261022.md",
-      "size": 7263,
-      "sha256": "dc4d08e8b0fbcc94e02f3555e7658ea7acd8ba51eb7a2cb29f6695e40b4a7f7a"
+      "size": 10503,
+      "sha256": "a2603b295207932feaad9c11fe654a270780dc097a49acd2636e962f6d4123b8"
     },
     {
       "path": "frontend/.gitkeep",
@@ -126,18 +126,18 @@
     },
     {
       "path": "ml-service/model_bundle/README.md",
-      "size": 3612,
-      "sha256": "67168de088c0b4ba6fcda92436f8d61d81fb4b1fb588d05bfa5954d1c0bb8c59"
+      "size": 3815,
+      "sha256": "3107546a376aceb5b0b960c9e3d35da77ec5e7d5a4035676cb8c822a01218eb5"
     },
     {
       "path": "ml-service/model_bundle/manifest.schema.json",
-      "size": 1880,
-      "sha256": "ad09628f8af3376ef6e054d3bf1a97e71d828b432f7e0e2a3bdd168e2f66b547"
+      "size": 2530,
+      "sha256": "4506d4537ebb385cda1d8d53da245f66a5213568c50e4fa8301fa23de2cca5eb"
     },
     {
       "path": "ml-service/model_bundle/model_manifest.draft.json",
-      "size": 4807,
-      "sha256": "07b5e3d77baa51d99c5b392bf114048de8af6de390844d44d821200f92096257"
+      "size": 5172,
+      "sha256": "b9d12f6d9750e905ae3656682645ad9ec6cd6b5bb446ff166c32ffd4fec5e9e6"
     },
     {
       "path": "ml-service/safespace_ml/__init__.py",
@@ -146,8 +146,8 @@
     },
     {
       "path": "ml-service/safespace_ml/bundle.py",
-      "size": 10027,
-      "sha256": "777fcd41853df246a2fcf741046631938575893598c268ad6b9e5ae254318afb"
+      "size": 11187,
+      "sha256": "85a8405bbc7445e297c5285f4a6df513bd8249acfba5ed82cf0d8670d63c365c"
     },
     {
       "path": "ml-service/safespace_ml/contract_adapter.py",
@@ -171,13 +171,18 @@
     },
     {
       "path": "scripts/package_model_bundle.py",
-      "size": 17248,
-      "sha256": "9d135efeecd02758ea4c9b0d36663810b477375374958a970ec682224886f68f"
+      "size": 22475,
+      "sha256": "816c5e13ff326c757a525b124e90e43dc226e0eed5a132c04f0892c7fd954f30"
     },
     {
       "path": "scripts/publish_private_github.ps1",
       "size": 2657,
       "sha256": "a251bcdc8d047efcfe704623286b14b2166f4a1824c9a47c21052d7f9d373d14"
+    },
+    {
+      "path": "scripts/update_phase0_file_manifest.py",
+      "size": 1788,
+      "sha256": "b3445361a7998f00a4426dd69e0e5f78babe00825a452823430a7c152de7e3de"
     },
     {
       "path": "scripts/validate_phase0.py",
@@ -190,14 +195,24 @@
       "sha256": "d12bfe4eef6a62db69144ace215d09cfbe7a5619faa58a9eeadc71104fd6de5b"
     },
     {
+      "path": "scripts/verify_phase0_file_manifest.py",
+      "size": 3802,
+      "sha256": "7a8a014f1d1f52db1b22e166997fbf6ff6e7c1a9e9c7850d8cd183594de1a3c6"
+    },
+    {
       "path": "tests/contracts/test_phase0.py",
       "size": 3117,
       "sha256": "c562183b96444893a8fb7105bd6ee006a8cf3ba184d3d3d2529b83983ee6fe1e"
     },
     {
       "path": "tests/ml_service/test_bundle_and_contract.py",
-      "size": 8584,
-      "sha256": "24f7d21bbd21f2f4380c89d8240bc4c7e1d37fb56898570728dc288a40154b69"
+      "size": 13984,
+      "sha256": "2b8bb205c7e393a5b63cd4e3afa9b974f5a24085937bdb15ba4af5ae930f8bb9"
+    },
+    {
+      "path": "tests/test_file_manifest.py",
+      "size": 1433,
+      "sha256": "811318f2fd81e6571160c532929bdd366fbac50566910932f1a95b86dac75110"
     }
   ]
 }

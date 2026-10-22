@@ -11,7 +11,9 @@ from pathlib import Path, PurePosixPath
 import platform
 import re
 import shutil
+import stat
 import sys
+import zipfile
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -20,7 +22,13 @@ sys.path.insert(0, str(ROOT / "ml-service"))
 from safespace_ml.bundle import LABEL_ORDER, BundleError, sha256_file, verify_bundle  # noqa: E402
 
 
-EXPECTED_MODEL_SHA256 = "03b8809bf11b2c516e3f74fb0b454eeab02953510cf4da179ed96f3678c5a250"
+TRUSTED_RESULTS_ZIP_SHA256 = "832221c371e62ffcb77564dace0ec589b815b5311d3366d941bd69052cb292c0"
+TRUSTED_SOURCE_FILE_SHA256 = {
+    "config.json": "c3896a70f76d40ca88afc2380dac2397d45fd6f47b7f7dad398b8c019b683f83",
+    "model.safetensors": "03b8809bf11b2c516e3f74fb0b454eeab02953510cf4da179ed96f3678c5a250",
+    "tokenizer.json": "851ca67100d372ca3ae031a6abd168f53489eebfd7d89523f35c5c9b4d372c3c",
+    "tokenizer_config.json": "e1c2a61a99bda00f6c55303a210b30e2f92dcf8b555e215812e2eb583e177ffd",
+}
 MODEL_FILES = ("config.json", "model.safetensors", "tokenizer.json", "tokenizer_config.json")
 PREPROCESSING_VERSION = "safespace.raw-comment-distilbert-tokenize.v1"
 
@@ -144,6 +152,98 @@ def verify_source_artifacts(run_dir: Path) -> tuple[dict[str, str], dict[str, Pa
     return declared, resolved
 
 
+def verify_pinned_digest(path: Path, expected_sha256: str, description: str) -> str:
+    """Compare bytes with a digest pinned outside the source archive."""
+    actual = sha256_file(path)
+    if actual != expected_sha256:
+        raise BundleError(f"{description} does not match the trusted SHA-256.")
+    return actual
+
+
+def verify_trusted_source_files(
+    source_files: dict[str, Path], trusted_digests: dict[str, str] = TRUSTED_SOURCE_FILE_SHA256
+) -> dict[str, str]:
+    """Verify every copied model/tokenizer/config file against pinned source digests."""
+    if set(source_files) != set(trusted_digests):
+        raise BundleError("Source files do not match the pinned artifact file set.")
+    actual_digests: dict[str, str] = {}
+    for name in MODEL_FILES:
+        if name not in source_files:
+            raise BundleError(f"Trusted source file is missing: {name}")
+        actual_digests[name] = verify_pinned_digest(
+            source_files[name], trusted_digests[name], name
+        )
+    return actual_digests
+
+
+def verify_extracted_run_matches_archive(
+    run_dir: Path,
+    results_zip: Path,
+    declared: dict[str, str],
+    trusted_zip_sha256: str = TRUSTED_RESULTS_ZIP_SHA256,
+) -> str:
+    """Bind every extracted run byte to the pinned original ZIP, not its self-manifest."""
+    if results_zip.is_symlink() or not results_zip.is_file():
+        raise BundleError("The original results.zip is required and cannot be a symlink.")
+    zip_sha256 = verify_pinned_digest(results_zip, trusted_zip_sha256, "results.zip")
+    run_prefix = f"safespace_runs/{run_dir.name}/"
+
+    extracted_files: dict[str, Path] = {}
+    for path in run_dir.rglob("*"):
+        if path.is_symlink():
+            raise BundleError("Symlinks are not allowed in the extracted source run.")
+        if path.is_file():
+            extracted_files[path.relative_to(run_dir).as_posix()] = path
+
+    expected_run_files = set(declared) | {"artifact_sha256.json"}
+    if set(extracted_files) != expected_run_files:
+        raise BundleError("Extracted source run file set differs from artifact_sha256.json.")
+
+    try:
+        with zipfile.ZipFile(results_zip) as archive:
+            archive_files: dict[str, zipfile.ZipInfo] = {}
+            for info in archive.infolist():
+                if not info.filename.startswith(run_prefix) or info.is_dir():
+                    continue
+                relative_name = info.filename[len(run_prefix):]
+                relative = PurePosixPath(relative_name)
+                if (
+                    not relative_name
+                    or "\\" in relative_name
+                    or ":" in relative_name
+                    or relative.is_absolute()
+                    or any(part in {"", ".", ".."} for part in relative.parts)
+                ):
+                    raise BundleError("Original results.zip contains an unsafe source-run path.")
+                mode = info.external_attr >> 16
+                if stat.S_ISLNK(mode):
+                    raise BundleError("Symlinks are not allowed in the original source run.")
+                if relative_name in archive_files:
+                    raise BundleError("Original results.zip contains duplicate source-run paths.")
+                archive_files[relative_name] = info
+
+            if set(archive_files) != expected_run_files:
+                raise BundleError("Original results.zip file set differs from the source manifest.")
+            for relative_name, info in archive_files.items():
+                digest = hashlib.sha256()
+                byte_count = 0
+                with archive.open(info, "r") as stream:
+                    for block in iter(lambda: stream.read(1024 * 1024), b""):
+                        byte_count += len(block)
+                        digest.update(block)
+                actual_archive_sha = digest.hexdigest()
+                extracted_path = extracted_files[relative_name]
+                if byte_count != extracted_path.stat().st_size:
+                    raise BundleError(f"Extracted source file size differs from results.zip: {relative_name}")
+                if sha256_file(extracted_path) != actual_archive_sha:
+                    raise BundleError(f"Extracted source file differs from original results.zip: {relative_name}")
+                if relative_name in declared and declared[relative_name] != actual_archive_sha:
+                    raise BundleError(f"artifact_sha256.json differs from original results.zip: {relative_name}")
+    except (OSError, zipfile.BadZipFile, RuntimeError) as exc:
+        raise BundleError("Could not verify the original results.zip contents.") from exc
+    return zip_sha256
+
+
 def tensor_head_shapes(model_path: Path) -> dict[str, list[int]]:
     try:
         from safetensors import safe_open
@@ -175,8 +275,7 @@ def package_bundle(
     destination: Path,
     label_schema_path: Path,
     notebook_path: Path | None,
-    results_zip: Path | None,
-    expected_model_sha256: str,
+    results_zip: Path,
 ) -> dict[str, Any]:
     run_dir = run_dir.resolve()
     destination = destination.resolve()
@@ -190,19 +289,21 @@ def package_bundle(
         raise BundleError("Refusing to overwrite an existing model bundle directory.")
     if not run_dir.is_dir():
         raise BundleError("Extracted training run directory is missing.")
-
     run_id = run_dir.name
     declared, resolved = verify_source_artifacts(run_dir)
+    results_zip_sha256 = verify_extracted_run_matches_archive(
+        run_dir, results_zip, declared
+    )
     checkpoint_dir = run_dir / "best_model"
     source_files = {name: checkpoint_dir / name for name in MODEL_FILES}
     for name, path in source_files.items():
         if path.is_symlink() or not path.is_file():
             raise BundleError(f"Required checkpoint file is missing: {name}")
-    actual_model_sha = sha256_file(source_files["model.safetensors"])
-    if actual_model_sha != expected_model_sha256:
-        raise BundleError("model.safetensors does not match the supplied expected SHA-256.")
-    if declared.get("best_model/model.safetensors") != actual_model_sha:
-        raise BundleError("model.safetensors does not match artifact_sha256.json.")
+    trusted_file_digests = verify_trusted_source_files(source_files)
+    actual_model_sha = trusted_file_digests["model.safetensors"]
+    for name, actual in trusted_file_digests.items():
+        if declared.get(f"best_model/{name}") != actual:
+            raise BundleError(f"{name} does not match artifact_sha256.json.")
 
     run_config = read_json(run_dir / "config.json")
     environment = read_json(run_dir / "environment.json")
@@ -286,8 +387,7 @@ def package_bundle(
             "training_notebook": preprocessing,
             "classification_head_shapes": head_shapes,
         }
-        if results_zip is not None:
-            training_metadata["results_zip_sha256"] = sha256_file(results_zip)
+        training_metadata["results_zip_sha256"] = results_zip_sha256
         manifest = {
             "manifest_version": "1.0.0",
             "status": "VERIFIED_DRAFT",
@@ -304,6 +404,10 @@ def package_bundle(
             "preprocessing_verified": preprocessing.get("verified", False),
             "preprocessing": preprocessing,
             "model_sha256": model_sha,
+            "trusted_source_sha256": {
+                "results.zip": results_zip_sha256,
+                **trusted_file_digests,
+            },
             "tokenizer_checksums": tokenizer_checksums,
             "tokenizer_files": ["tokenizer.json", "tokenizer_config.json"],
             "dependency_versions": runtime_versions,
@@ -347,6 +451,10 @@ def package_bundle(
         "run_id": run_id,
         "release_id": manifest["release_id"],
         "model_sha256": model_sha,
+        "trusted_source_sha256": {
+            "results.zip": results_zip_sha256,
+            **trusted_file_digests,
+        },
         "tokenizer_checksums": tokenizer_checksums,
         "source_artifact_count": len(resolved),
         "source_artifacts": declared,
@@ -362,8 +470,7 @@ def main() -> int:
     parser.add_argument("--run-dir", required=True, type=Path, help="Extracted safespace_runs/<run_id> directory")
     parser.add_argument("--destination", required=True, type=Path, help="New bundle directory outside the Git checkout")
     parser.add_argument("--training-notebook", type=Path, help="Notebook used for this exact training run")
-    parser.add_argument("--results-zip", type=Path, help="Original results.zip for provenance checksum")
-    parser.add_argument("--expected-model-sha256", default=EXPECTED_MODEL_SHA256)
+    parser.add_argument("--results-zip", required=True, type=Path, help="Original results.zip; its SHA-256 is pinned")
     args = parser.parse_args()
     try:
         report = package_bundle(
@@ -372,7 +479,6 @@ def main() -> int:
             ROOT / "contracts" / "label_schema.v1.json",
             args.training_notebook,
             args.results_zip,
-            args.expected_model_sha256,
         )
     except (BundleError, OSError, json.JSONDecodeError, KeyError, ValueError) as exc:
         parser.error(str(exc))

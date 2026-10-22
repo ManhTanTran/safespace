@@ -143,6 +143,7 @@ def verify_bundle(bundle_dir: str | Path) -> VerifiedBundle:
         "max_length_tokens",
         "preprocessing_version",
         "model_sha256",
+        "trusted_source_sha256",
         "tokenizer_checksums",
         "dependency_versions",
         "training_metadata",
@@ -189,6 +190,28 @@ def verify_bundle(bundle_dir: str | Path) -> VerifiedBundle:
 
     if manifest["model_sha256"] != files["model.safetensors"]:
         raise BundleError("Manifest model_sha256 does not match checksums.json.")
+    trusted_source = manifest["trusted_source_sha256"]
+    trusted_source_files = {
+        "config.json",
+        "model.safetensors",
+        "tokenizer.json",
+        "tokenizer_config.json",
+    }
+    if not isinstance(trusted_source, dict) or set(trusted_source) != trusted_source_files | {"results.zip"}:
+        raise BundleError("Manifest trusted_source_sha256 does not cover the original source artifacts.")
+    if any(
+        not isinstance(value, str) or not CHECKSUM_RE.fullmatch(value)
+        for value in trusted_source.values()
+    ):
+        raise BundleError("Manifest contains an invalid trusted source SHA-256.")
+    if any(trusted_source[name] != files[name] for name in trusted_source_files):
+        raise BundleError("Bundle file checksums differ from the trusted source artifact SHA-256 values.")
+    training_metadata = manifest["training_metadata"]
+    if (
+        not isinstance(training_metadata, dict)
+        or training_metadata.get("results_zip_sha256") != trusted_source["results.zip"]
+    ):
+        raise BundleError("Manifest results.zip SHA-256 differs from its trusted source digest.")
     tokenizer_checksums = manifest["tokenizer_checksums"]
     expected_tokenizer_files = {"tokenizer.json", "tokenizer_config.json"}
     if not isinstance(tokenizer_checksums, dict) or set(tokenizer_checksums) != expected_tokenizer_files:
