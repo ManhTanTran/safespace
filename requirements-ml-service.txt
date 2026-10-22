@@ -1,0 +1,7 @@
+# Versions verified by loading and running the supplied checkpoint on Windows CPU.
+numpy==2.2.6
+PyYAML==6.0.3
+safetensors==0.8.0
+tokenizers==0.22.2
+torch==2.12.1
+transformers==4.57.6

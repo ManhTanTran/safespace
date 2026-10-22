@@ -16,10 +16,14 @@ def main():
     assert set(policy['thresholds']) == set(LABELS)
     assert all(0 <= x <= 1 for x in policy['thresholds'].values())
     assert manifest['activation_allowed'] is False and policy['activation_allowed'] is False
+    assert manifest['model_sha256'] == '03b8809bf11b2c516e3f74fb0b454eeab02953510cf4da179ed96f3678c5a250'
+    assert manifest['preprocessing_verified'] is True
     assert ml['paths']['/infer']['post']['operationId'] == 'inferToxicity'
     scores = ml['components']['schemas']['ToxicityScores']
     assert scores['required'] == LABELS
     assert set(scores['properties']) == set(LABELS)
+    response = ml['paths']['/infer']['post']['responses']['200']
+    assert response['headers']['X-Preprocessing-Version']['required'] is True
     assert backend['paths']['/api/comments']['post']['operationId'] == 'submitComment'
     assert backend['paths']['/api/moderation/cases/{case_id}/decision']['post']['operationId'] == 'decideCase'
     assert '201' in backend['paths']['/api/comments']['post']['responses']

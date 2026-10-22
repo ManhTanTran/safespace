@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SafeSpace local model bundle manifest",
+  "type": "object",
+  "required": [
+    "manifest_version",
+    "release_id",
+    "source_run_id",
+    "base_model",
+    "architecture",
+    "num_labels",
+    "label_order",
+    "score_type",
+    "calibrated",
+    "max_length_tokens",
+    "preprocessing_version",
+    "model_sha256",
+    "tokenizer_checksums",
+    "dependency_versions",
+    "training_metadata",
+    "evaluation_reference",
+    "activation_allowed"
+  ],
+  "properties": {
+    "manifest_version": {"type": "string", "minLength": 1},
+    "release_id": {"type": "string", "minLength": 1},
+    "source_run_id": {"type": "string", "minLength": 1},
+    "base_model": {"type": "string", "minLength": 1},
+    "architecture": {"const": "DistilBertForSequenceClassification"},
+    "num_labels": {"const": 6},
+    "label_order": {
+      "const": ["toxic", "severe_toxic", "obscene", "threat", "insult", "identity_hate"]
+    },
+    "score_type": {"const": "sigmoid_score"},
+    "calibrated": {"const": false},
+    "max_length_tokens": {"type": "integer", "minimum": 1, "maximum": 512},
+    "preprocessing_version": {"type": "string", "minLength": 1},
+    "model_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "tokenizer_checksums": {
+      "type": "object",
+      "required": ["tokenizer.json", "tokenizer_config.json"],
+      "properties": {
+        "tokenizer.json": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "tokenizer_config.json": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+      },
+      "additionalProperties": false
+    },
+    "dependency_versions": {"type": "object", "minProperties": 1},
+    "training_metadata": {"type": "object"},
+    "evaluation_reference": {"type": "object"},
+    "activation_allowed": {"type": "boolean"}
+  },
+  "additionalProperties": true
+}

@@ -20,6 +20,10 @@ ml-service/model_bundle/tokenizer.json
 ml-service/model_bundle/vocab.txt
 ml-service/model_bundle/config.json
 ml-service/model_bundle/*.zip
+ml-service/model_bundle/tokenizer_config.json
+ml-service/model_bundle/special_tokens_map.json
+ml-service/model_bundle/manifest.json
+ml-service/model_bundle/checksums.json
 data/raw/
 data/private/
 

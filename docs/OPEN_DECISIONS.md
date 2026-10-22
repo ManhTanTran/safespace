@@ -2,8 +2,8 @@
 
 | ID | Priority | Quyết định nhóm phải xác nhận | Giá trị DRAFT hiện tại | Owner đề xuất | Status |
 | --- | --- | --- | --- | --- | --- |
-| DEC-01 | P0 | GitHub owner/repo, collaborator access (visibility đã chốt PRIVATE) | Đề xuất `ManhTanTran/safespace`; chưa tạo remote | Leader | PARTIAL |
-| DEC-02 | P0 | Model source checkpoint, tokenizer, exact max_length, immutable hash | Kaggle run `20261012T144924Z_e7ad34e4`; chưa có weights tại đây | ML | OPEN |
+| DEC-01 | P0 | GitHub owner/repo, collaborator access (visibility đã chốt PRIVATE) | `ManhTanTran/safespace` tồn tại ở chế độ PRIVATE; ruleset `protect-main` yêu cầu PR, 1 approval và check `contracts`; danh sách collaborator chưa xác minh | Leader | PARTIAL |
+| DEC-02 | P0 | Model source checkpoint, tokenizer, exact max_length, immutable hash | Kaggle run `20261012T144924Z_e7ad34e4` verified from `results.zip` and matching `distilbert.ipynb`; model SHA-256 recorded in draft manifest; release inactive pending review | ML | PENDING_REVIEW |
 | DEC-03 | P0 | Policy clauses và quy tắc dẫn chiếu; ai được APPROVE/HIDE | Demo policy cần nhóm/giảng viên phê duyệt | Backend + Moderator | OPEN |
 | DEC-04 | P0 | Ngưỡng và policy routing được phép activate | Jigsaw validation threshold là ứng viên, không phải policy đã được chứng minh | ML + Backend | OPEN |
 | DEC-05 | P0 | API external versioning (`/api/comments` vs `/api/v1/comments`) và internal auth | Giữ `/api/comments` đúng PDF v2.0 ở draft | Backend + Frontend | OPEN |
