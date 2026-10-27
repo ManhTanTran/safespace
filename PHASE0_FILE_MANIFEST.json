@@ -1,7 +1,7 @@
 {
   "package": "SafeSpace Phase 0.2 — DistilBERT model bundle draft",
   "status": "VERIFIED_DRAFT_NOT_APPROVED",
-  "file_count": 42,
+  "file_count": 55,
   "notes": "Manifest excludes itself; sizes and SHA-256 values are computed from staged Git blob bytes. Model weights, tokenizer payloads, datasets, prediction rows, and credentials stay outside Git.",
   "files": [
     {
@@ -16,13 +16,13 @@
     },
     {
       "path": ".gitignore",
-      "size": 1290,
-      "sha256": "69c31a134a0e646eab2f79cd9b373d453f016b692885448425b721ce5df1366d"
+      "size": 1304,
+      "sha256": "4efc2f72945c9efeb56f77fae8eabc089d3c65426f343d5d0ef6012277b853b4"
     },
     {
       "path": "README.md",
-      "size": 4579,
-      "sha256": "b824dcc9bb4ef553af0ecf026b99486b649569db30ce02a224831bcf188497a2"
+      "size": 5017,
+      "sha256": "4e9880c4af875960d717fbe4dc52d5644249b5b01aa3f20e349e47f51eb6093e"
     },
     {
       "path": "backend/.gitkeep",
@@ -55,6 +55,16 @@
       "sha256": "493f1fe49b20e334206c4c2ca1a59107165e678b80d827c8c7229cdfd4a2ffe6"
     },
     {
+      "path": "design-system/safespace/MASTER.md",
+      "size": 7037,
+      "sha256": "5a1465c836bd731430b7bd830745e168c3c65346f14bc74398ee1011319c9f1e"
+    },
+    {
+      "path": "design-system/safespace/pages/moderation-dashboard.md",
+      "size": 1885,
+      "sha256": "1283642ef0983682c7f2f024f4a13258c77e3678054d0509473c05601f6389be"
+    },
+    {
       "path": "docs/ARCHITECTURE_TRACEABILITY.md",
       "size": 1769,
       "sha256": "560628640e741e605bf1a4902a295eedd52174e89481bf6defdfb250dc0ddfbc"
@@ -63,6 +73,11 @@
       "path": "docs/ERD.mmd",
       "size": 2466,
       "sha256": "d545ed8739e1607d4228cc0a23716641b5105a359f43ec60f912f53691150ab2"
+    },
+    {
+      "path": "docs/FRONTEND_DASHBOARD_REFERENCE.md",
+      "size": 2020,
+      "sha256": "1676ec90553c3cefdf6f36da9768b9d4783b809a2acfd8ed29e5c7435184fc10"
     },
     {
       "path": "docs/GITHUB_PRIVATE_PUBLISH_WINDOWS.md",
@@ -103,6 +118,56 @@
       "path": "frontend/.gitkeep",
       "size": 0,
       "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "frontend/README.md",
+      "size": 942,
+      "sha256": "ebd9dddd1f07635d0aa4742f80dfe1331f95b19d478f533608553aa0255659a9"
+    },
+    {
+      "path": "frontend/index.html",
+      "size": 451,
+      "sha256": "f5cd68f612cf951cfc44b0607a0ca66e5333906f01ac3f331380f3d808d449a7"
+    },
+    {
+      "path": "frontend/package-lock.json",
+      "size": 41104,
+      "sha256": "907374b407f05e55673b36fdbcc65b33b883c8a99c360096b82af50fe57e8a30"
+    },
+    {
+      "path": "frontend/package.json",
+      "size": 500,
+      "sha256": "c27e7159b1f0788d615de34ef6e06b5b0f1865848a1232960042961cd239fe14"
+    },
+    {
+      "path": "frontend/src/App.tsx",
+      "size": 26972,
+      "sha256": "c79e503889a121c696e40947f126572c25e529cddf714c86cbb8c51d5169d771"
+    },
+    {
+      "path": "frontend/src/main.tsx",
+      "size": 235,
+      "sha256": "a85c901d00b446ca1bea89b9c224a53d1075c52995933ede6d7ac1d9d2060891"
+    },
+    {
+      "path": "frontend/src/styles.css",
+      "size": 33072,
+      "sha256": "5e023759cc2729bceb61bc9f72fa2cc70c8ad36a979081a64086d55ee2845881"
+    },
+    {
+      "path": "frontend/src/vite-env.d.ts",
+      "size": 38,
+      "sha256": "65996936fbb042915f7b74a200fcdde7e410f32a669b1ab9597cfaa4b0faddb5"
+    },
+    {
+      "path": "frontend/tsconfig.json",
+      "size": 514,
+      "sha256": "a7f4b186b3fd2430e0cd31c063d976e125232ddc2abdf948eec8ed763086ff93"
+    },
+    {
+      "path": "frontend/vite.config.ts",
+      "size": 169,
+      "sha256": "7a924f71347310f62426f780a69b0514ee46cadbaa1c5c61012c0a963e324f09"
     },
     {
       "path": "infra/.gitkeep",
