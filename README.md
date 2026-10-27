@@ -2,7 +2,7 @@
 
 **Nguồn thiết kế:** `SafeSpace_Architecture.pdf`, v2.0 (21/10/2026), trang 3–17. **Đề bài:** `Group-projects.pdf`, Topic 2. 
 
-Đây là **gói khởi tạo Giai đoạn 0**, không phải code đã triển khai. Tất cả cấu hình liên quan quyền, threshold, model deployment và policy phải được nhóm rà soát/chấp thuận trước khi làm production demo.
+Đây là **nền tảng draft của Giai đoạn 0**. Frontend có moderator dashboard prototype để rà trải nghiệm; backend và tích hợp production chưa triển khai. Tất cả cấu hình liên quan quyền, threshold, model deployment và policy phải được nhóm rà soát/chấp thuận trước khi làm production demo.
 
 ## Mục tiêu Phase 0
 
@@ -19,9 +19,10 @@
 2. Review `contracts/ml-inference.openapi.yaml` và `contracts/backend.openapi.yaml` (đặc biệt label order và lỗi).
 3. Review `config/routing_policy_v1.candidate.yaml` và **không kích hoạt** cho sản phẩm khi chưa chạy policy evaluation.
 4. Xem [hướng dẫn model bundle](ml-service/model_bundle/README.md) và [verification report](docs/model-bundle-verification-20261022.md). Release hiện vẫn inactive cho đến khi được review.
-5. Review `docs/STATE_MACHINE.md` và `docs/ERD.mmd`; chốt policy clause IDs và bộ role.
-6. Chạy kiểm tra hợp đồng: `python -m pip install -r requirements-contracts.txt` và `python -m pytest -q`.
-7. Dùng repository Private `ManhTanTran/safespace`; làm việc qua feature branch và Pull Request, chỉ đẩy *mã và tài liệu*, **không đẩy weights/secrets/dữ liệu huấn luyện**.
+5. Chạy thử [moderator dashboard prototype](frontend/README.md) và xem [repo tham khảo / hướng dẫn nhúng](docs/FRONTEND_DASHBOARD_REFERENCE.md). UI dùng dữ liệu synthetic, quyết định chỉ lưu trong browser; chưa nối backend.
+6. Review `docs/STATE_MACHINE.md` và `docs/ERD.mmd`; chốt policy clause IDs và bộ role.
+7. Chạy kiểm tra hợp đồng: `python -m pip install -r requirements-contracts.txt` và `python -m pytest -q`.
+8. Dùng repository Private `ManhTanTran/safespace`; làm việc qua feature branch và Pull Request, chỉ đẩy *mã và tài liệu*, **không đẩy weights/secrets/dữ liệu huấn luyện**.
 
 Trước khi commit, stage những file đã review, chạy `python scripts/update_phase0_file_manifest.py`, stage lại `PHASE0_FILE_MANIFEST.json`, rồi chạy `python scripts/verify_phase0_file_manifest.py`. Manifest được tính từ staged Git blob bytes nên không phụ thuộc CRLF/LF trong working tree; CI kiểm tra lại blobs của commit.
 
@@ -38,7 +39,7 @@ py -3.11 -m venv .venv
 ## Repo đề xuất
 
 ```
-frontend/                  # React/TypeScript, chưa tạo app
+frontend/                  # React/TypeScript moderator UI prototype; local-only interactions
 backend/                   # Modular monolith FastAPI, chưa có implementation
 ml-service/                # Bundle verifier/inference library; weights remain local
 llm-worker/                # Async moderation brief
@@ -54,7 +55,7 @@ tests/contracts/           # Tests thuần cấu trúc, chưa phải integration
 ## Chưa có trong Git
 
 - **Không chứa `model.safetensors` hoặc tokenizer**. Tạo bundle cục bộ từ checkpoint đã cung cấp theo hướng dẫn ML bundle để chạy smoke inference.
-- Chưa có database migrations, FastAPI application, React UI, LLM provider hoặc Docker Compose hoạt động.
+- Chưa có database migrations, FastAPI application, LLM provider hoặc Docker Compose hoạt động. Frontend hiện là prototype dashboard/embed, chưa tích hợp API.
 - Release SHA và preprocessing đã xác minh; model vẫn chưa được phép activate. Chưa quyết định policy câu chữ/clauses chính thức, traffic rate, LLM budget hoặc API public version prefix.
 - Các ngưỡng từ validation Jigsaw **không chứng minh** đạt Recall ≥85% và review ≤30% ở toàn hệ thống.
 
