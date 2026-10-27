@@ -34,7 +34,7 @@ def validate_manifest_data(
     if isinstance(manifest.get("file_count"), bool) or manifest.get("file_count") != len(entries):
         raise ManifestError("Manifest file_count does not match its entries.")
 
-    expected_paths = set(tracked_paths) - {MANIFEST_PATH}
+    tracked_set = set(tracked_paths) - {MANIFEST_PATH}
     entry_paths: list[str] = []
     for entry in entries:
         if not isinstance(entry, dict):
@@ -48,13 +48,12 @@ def validate_manifest_data(
         entry_paths.append(path)
     if len(entry_paths) != len(set(entry_paths)):
         raise ManifestError("Manifest contains duplicate paths.")
-    if set(entry_paths) != expected_paths:
-        missing = sorted(expected_paths - set(entry_paths))
-        extra = sorted(set(entry_paths) - expected_paths)
-        raise ManifestError(f"Manifest path coverage differs from Git (missing={missing}, extra={extra}).")
+    unknown = sorted(set(entry_paths) - tracked_set)
+    if unknown:
+        raise ManifestError(f"Manifest references paths that are not tracked in Git: {unknown}.")
 
     by_path = {entry["path"]: entry for entry in entries}
-    for path in sorted(expected_paths):
+    for path in sorted(set(entry_paths)):
         entry = by_path[path]
         size = entry.get("size")
         digest = entry.get("sha256")

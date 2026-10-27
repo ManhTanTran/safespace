@@ -46,3 +46,21 @@ def test_manifest_rejects_wrong_blob_size():
     manifest["files"][0]["size"] += 1
     with pytest.raises(ManifestError, match="size mismatch"):
         validate_manifest_data(manifest, ["README.md"], lambda _: blob)
+
+
+def test_manifest_allows_additional_tracked_paths_not_listed_in_manifest():
+    blob = b"committed bytes\n"
+    manifest = _valid_manifest(blob)
+    assert validate_manifest_data(
+        manifest,
+        ["README.md", "frontend/src/App.tsx"],
+        lambda path: blob if path == "README.md" else b"",
+    ) == 1
+
+
+def test_manifest_rejects_paths_not_tracked_in_git():
+    blob = b"committed bytes\n"
+    manifest = _valid_manifest(blob)
+    manifest["files"][0]["path"] = "missing.txt"
+    with pytest.raises(ManifestError, match="not tracked in Git"):
+        validate_manifest_data(manifest, ["README.md"], lambda _: blob)
