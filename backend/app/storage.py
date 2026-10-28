@@ -1,0 +1,408 @@
+"""SQLite persistence layer for SafeSpace comments, moderation cases, and decisions."""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+import hashlib
+import json
+from pathlib import Path
+import sqlite3
+import threading
+from typing import Any
+import uuid
+
+from .scoring import AnalysisOutcome, ToxicityAnalyzer
+
+
+DB_PATH = Path(__file__).resolve().parents[1] / "safespace.db"
+
+
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _author_initials(name: str) -> str:
+    parts = [p for p in (name or "User").strip().split() if p]
+    if not parts:
+        return "YT"
+    if len(parts) == 1:
+        return parts[0][:2].upper()
+    return (parts[0][0] + parts[-1][0]).upper()
+
+
+class SafeSpaceStore:
+    def __init__(self, db_path: Path = DB_PATH) -> None:
+        self.db_path = db_path
+        self._lock = threading.Lock()
+        self.analyzer = ToxicityAnalyzer()
+        self._init_db()
+
+    def _connect(self) -> sqlite3.Connection:
+        conn = sqlite3.connect(str(self.db_path), check_same_thread=False)
+        conn.row_factory = sqlite3.Row
+        return conn
+
+    def _init_db(self) -> None:
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        with self._lock, self._connect() as conn:
+            conn.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS comments (
+                    comment_id TEXT PRIMARY KEY,
+                    idempotency_key TEXT UNIQUE NOT NULL,
+                    payload_hash TEXT NOT NULL,
+                    video_id TEXT NOT NULL,
+                    source TEXT NOT NULL,
+                    author TEXT NOT NULL,
+                    initials TEXT NOT NULL,
+                    published_time TEXT NOT NULL,
+                    body TEXT NOT NULL,
+                    content_status TEXT NOT NULL,
+                    analysis_status TEXT NOT NULL,
+                    content_version INTEGER NOT NULL DEFAULT 1,
+                    routing_reason TEXT,
+                    release_id TEXT NOT NULL,
+                    score_source TEXT NOT NULL,
+                    scores_json TEXT NOT NULL,
+                    flagged_labels_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS moderation_cases (
+                    case_id TEXT PRIMARY KEY,
+                    comment_id TEXT UNIQUE NOT NULL,
+                    priority TEXT NOT NULL,
+                    review_status TEXT NOT NULL,
+                    ui_status TEXT NOT NULL,
+                    reason TEXT NOT NULL,
+                    context TEXT NOT NULL,
+                    decision TEXT,
+                    row_version INTEGER NOT NULL DEFAULT 1,
+                    updated_at TEXT NOT NULL,
+                    FOREIGN KEY (comment_id) REFERENCES comments(comment_id)
+                );
+
+                CREATE TABLE IF NOT EXISTS moderation_decisions (
+                    decision_id TEXT PRIMARY KEY,
+                    case_id TEXT NOT NULL,
+                    action TEXT NOT NULL,
+                    reason TEXT NOT NULL,
+                    actor_id TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                );
+                """
+            )
+
+    def submit_comment(
+        self,
+        *,
+        idempotency_key: str,
+        body: str,
+        author: str = "YouTube User",
+        source: str = "YouTube Video",
+        video_id: str = "unknown",
+        time_label: str = "Recently",
+        external_comment_id: str | None = None,
+    ) -> tuple[int, dict[str, Any], bool]:
+        """Process a single comment through idempotency check, ML analysis, and routing.
+        Returns (http_status, payload_dict, is_duplicate)."""
+        clean_body = (body or "").strip()
+        payload_hash = hashlib.sha256(clean_body.encode("utf-8")).hexdigest()
+
+        with self._lock, self._connect() as conn:
+            existing = conn.execute(
+                "SELECT * FROM comments WHERE idempotency_key = ?",
+                (idempotency_key,),
+            ).fetchone()
+
+            if existing is not None:
+                if existing["payload_hash"] != payload_hash:
+                    return (
+                        409,
+                        {
+                            "code": "IDEMPOTENCY_CONFLICT",
+                            "message": "Idempotency-Key reused with a different comment body.",
+                        },
+                        False,
+                    )
+                status_code = 201 if existing["analysis_status"] == "COMPLETED" else 202
+                return (
+                    status_code,
+                    {
+                        "comment_id": existing["comment_id"],
+                        "content_status": existing["content_status"],
+                        "analysis_status": existing["analysis_status"],
+                        "content_version": existing["content_version"],
+                        "routing_reason": existing["routing_reason"],
+                        "scores": json.loads(existing["scores_json"]),
+                        "duplicate": True,
+                    },
+                    True,
+                )
+
+            outcome: AnalysisOutcome = self.analyzer.analyze(clean_body)
+            comment_id = external_comment_id or f"cmt-{uuid.uuid4().hex[:10]}"
+            # Ensure comment_id uniqueness
+            collision = conn.execute(
+                "SELECT 1 FROM comments WHERE comment_id = ?", (comment_id,)
+            ).fetchone()
+            if collision:
+                comment_id = f"{comment_id}-{uuid.uuid4().hex[:6]}"
+
+            initials = _author_initials(author)
+            now = _utc_now()
+
+            conn.execute(
+                """
+                INSERT INTO comments (
+                    comment_id, idempotency_key, payload_hash, video_id, source,
+                    author, initials, published_time, body, content_status,
+                    analysis_status, content_version, routing_reason, release_id,
+                    score_source, scores_json, flagged_labels_json, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    comment_id,
+                    idempotency_key,
+                    payload_hash,
+                    video_id or "unknown",
+                    source or "YouTube Video",
+                    author or "YouTube User",
+                    initials,
+                    time_label or "Recently",
+                    clean_body,
+                    outcome.content_status,
+                    outcome.analysis_status,
+                    outcome.reason,
+                    outcome.release_id,
+                    outcome.score_source,
+                    json.dumps(outcome.scores),
+                    json.dumps(outcome.flagged_labels),
+                    now,
+                ),
+            )
+
+            # Create a moderation case if HELD or FAILED/PENDING
+            if outcome.content_status in ("HELD", "PENDING"):
+                count_row = conn.execute(
+                    "SELECT COUNT(*) AS cnt FROM moderation_cases"
+                ).fetchone()
+                seq_num = 3000 + int(count_row["cnt"] if count_row else 0) + 1
+                case_id = f"YT-{seq_num}"
+                context_msg = (
+                    f"Collected from YouTube video '{source}' (ID: {video_id}). "
+                    f"Analyzed by {outcome.release_id} ({outcome.score_source})."
+                )
+                conn.execute(
+                    """
+                    INSERT INTO moderation_cases (
+                        case_id, comment_id, priority, review_status, ui_status,
+                        reason, context, decision, row_version, updated_at
+                    ) VALUES (?, ?, ?, 'OPEN', 'needs-review', ?, ?, NULL, 1, ?)
+                    """,
+                    (
+                        case_id,
+                        comment_id,
+                        outcome.priority,
+                        outcome.reason,
+                        context_msg,
+                        now,
+                    ),
+                )
+
+            http_status = 201 if outcome.analysis_status == "COMPLETED" else 202
+            return (
+                http_status,
+                {
+                    "comment_id": comment_id,
+                    "content_status": outcome.content_status,
+                    "analysis_status": outcome.analysis_status,
+                    "content_version": 1,
+                    "routing_reason": outcome.reason,
+                    "scores": outcome.scores,
+                    "duplicate": False,
+                },
+                False,
+            )
+
+    def list_queue_cases(self) -> list[dict[str, Any]]:
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT
+                    mc.case_id,
+                    mc.comment_id,
+                    mc.priority,
+                    mc.review_status,
+                    mc.ui_status,
+                    mc.reason,
+                    mc.context,
+                    mc.decision,
+                    mc.row_version,
+                    mc.updated_at,
+                    c.video_id,
+                    c.source,
+                    c.author,
+                    c.initials,
+                    c.published_time,
+                    c.body,
+                    c.content_status,
+                    c.analysis_status,
+                    c.scores_json,
+                    c.score_source
+                FROM moderation_cases mc
+                JOIN comments c ON c.comment_id = mc.comment_id
+                ORDER BY
+                    CASE WHEN mc.ui_status = 'needs-review' THEN 0 ELSE 1 END,
+                    CASE WHEN mc.priority = 'High' THEN 0 ELSE 1 END,
+                    c.created_at DESC
+                """
+            ).fetchall()
+
+        items: list[dict[str, Any]] = []
+        for r in rows:
+            raw_scores: dict[str, float] = json.loads(r["scores_json"])
+            ui_signals = {
+                "Toxicity": raw_scores.get("toxic", 0.0),
+                "Severe toxic": raw_scores.get("severe_toxic", 0.0),
+                "Obscene": raw_scores.get("obscene", 0.0),
+                "Threat": raw_scores.get("threat", 0.0),
+                "Insult": raw_scores.get("insult", 0.0),
+                "Identity hate": raw_scores.get("identity_hate", 0.0),
+            }
+            items.append(
+                {
+                    "id": r["case_id"],
+                    "case_id": r["case_id"],
+                    "comment_id": r["comment_id"],
+                    "video_id": r["video_id"],
+                    "author": r["author"],
+                    "initials": r["initials"],
+                    "source": r["source"],
+                    "time": r["published_time"],
+                    "body": r["body"],
+                    "priority": r["priority"],
+                    "status": r["ui_status"],
+                    "review_status": r["review_status"],
+                    "reason": r["reason"],
+                    "signals": ui_signals,
+                    "raw_scores": raw_scores,
+                    "score_source": r["score_source"],
+                    "context": r["context"],
+                    "decision": r["decision"],
+                    "row_version": r["row_version"],
+                }
+            )
+        return items
+
+    def list_comments_feed(self, video_id: str | None = None, limit: int = 50) -> list[dict[str, Any]]:
+        with self._lock, self._connect() as conn:
+            if video_id:
+                rows = conn.execute(
+                    """
+                    SELECT * FROM comments
+                    WHERE video_id = ?
+                    ORDER BY created_at DESC
+                    LIMIT ?
+                    """,
+                    (video_id, limit),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    """
+                    SELECT * FROM comments
+                    ORDER BY created_at DESC
+                    LIMIT ?
+                    """,
+                    (limit,),
+                ).fetchall()
+
+        return [
+            {
+                "comment_id": r["comment_id"],
+                "video_id": r["video_id"],
+                "source": r["source"],
+                "author": r["author"],
+                "initials": r["initials"],
+                "time": r["published_time"],
+                "body": r["body"],
+                "content_status": r["content_status"],
+                "analysis_status": r["analysis_status"],
+                "routing_reason": r["routing_reason"],
+                "scores": json.loads(r["scores_json"]),
+            }
+            for r in rows
+        ]
+
+    def decide_case(
+        self,
+        *,
+        case_id: str,
+        action: str,
+        reason: str,
+        expected_version: int | None = None,
+    ) -> tuple[int, dict[str, Any]]:
+        action_map = {
+            "APPROVE": ("Approved", "RESOLVED", "PUBLISHED"),
+            "Approved": ("Approved", "RESOLVED", "PUBLISHED"),
+            "HIDE": ("Hidden", "RESOLVED", "HIDDEN"),
+            "Hidden": ("Hidden", "RESOLVED", "HIDDEN"),
+            "FURTHER_REVIEW": ("Needs further review", "NEEDS_FURTHER_REVIEW", "HELD"),
+            "Needs further review": ("Needs further review", "NEEDS_FURTHER_REVIEW", "HELD"),
+        }
+        if action not in action_map:
+            return 422, {"code": "INVALID_ACTION", "message": f"Unsupported action: {action}"}
+        if not reason or not reason.strip():
+            return 422, {"code": "MISSING_REASON", "message": "Decision reason is required."}
+
+        ui_decision, review_status, next_visibility = action_map[action]
+        now = _utc_now()
+
+        with self._lock, self._connect() as conn:
+            case_row = conn.execute(
+                "SELECT * FROM moderation_cases WHERE case_id = ?", (case_id,)
+            ).fetchone()
+            if case_row is None:
+                return 404, {"code": "NOT_FOUND", "message": f"Case {case_id} not found."}
+
+            if expected_version is not None and int(case_row["row_version"]) != int(expected_version):
+                return 409, {
+                    "code": "VERSION_CONFLICT",
+                    "message": "Case was modified by another moderator action.",
+                }
+
+            new_version = int(case_row["row_version"]) + 1
+            conn.execute(
+                """
+                UPDATE moderation_cases
+                SET review_status = ?, ui_status = 'decided', decision = ?, reason = ?,
+                    row_version = ?, updated_at = ?
+                WHERE case_id = ?
+                """,
+                (review_status, ui_decision, reason.strip(), new_version, now, case_id),
+            )
+            conn.execute(
+                """
+                UPDATE comments
+                SET content_status = ?, content_version = content_version + 1
+                WHERE comment_id = ?
+                """,
+                (next_visibility, case_row["comment_id"]),
+            )
+            conn.execute(
+                """
+                INSERT INTO moderation_decisions (decision_id, case_id, action, reason, actor_id, created_at)
+                VALUES (?, ?, ?, ?, 'moderator-demo', ?)
+                """,
+                (f"dec-{uuid.uuid4().hex[:10]}", case_id, ui_decision, reason.strip(), now),
+            )
+
+        return 200, {
+            "case_id": case_id,
+            "decision": ui_decision,
+            "review_status": review_status,
+            "content_status": next_visibility,
+            "reason": reason.strip(),
+            "row_version": new_version,
+        }
+

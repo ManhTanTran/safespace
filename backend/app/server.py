@@ -1,0 +1,212 @@
+"""Zero-dependency HTTP server implementing SafeSpace Business API on port 8000."""
+
+from __future__ import annotations
+
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+import re
+from typing import Any
+from urllib.parse import parse_qs, urlparse
+
+from .storage import SafeSpaceStore
+
+
+STORE = SafeSpaceStore()
+
+
+class SafeSpaceRequestHandler(BaseHTTPRequestHandler):
+    server_version = "SafeSpaceBackend/0.1"
+
+    def _send_cors_headers(self) -> None:
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header(
+            "Access-Control-Allow-Headers",
+            "Content-Type, Idempotency-Key, Authorization",
+        )
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+
+    def _send_json(self, status_code: int, payload: dict[str, Any]) -> None:
+        data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self.send_response(status_code)
+        self._send_cors_headers()
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _read_json_body(self) -> dict[str, Any] | None:
+        length = int(self.headers.get("Content-Length", "0") or "0")
+        if length <= 0:
+            return None
+        raw = self.rfile.read(length)
+        try:
+            parsed = json.loads(raw.decode("utf-8"))
+            return parsed if isinstance(parsed, dict) else None
+        except Exception:
+            return None
+
+    def do_OPTIONS(self) -> None:  # noqa: N802
+        self.send_response(204)
+        self._send_cors_headers()
+        self.end_headers()
+
+    def do_GET(self) -> None:  # noqa: N802
+        parsed = urlparse(self.path)
+        path = parsed.path.rstrip("/") or "/"
+        query = parse_qs(parsed.query)
+
+        if path == "/health":
+            cases = STORE.list_queue_cases()
+            feed = STORE.list_comments_feed(limit=200)
+            self._send_json(
+                200,
+                {
+                    "status": "ok",
+                    "service": "safespace-backend",
+                    "analyzer_mode": STORE.analyzer.mode,
+                    "release_id": STORE.analyzer.release_id,
+                    "policy_id": "safespace-routing-v1-candidate",
+                    "total_comments": len(feed),
+                    "total_cases": len(cases),
+                },
+            )
+            return
+
+        if path == "/api/moderation/queue":
+            items = STORE.list_queue_cases()
+            self._send_json(200, {"items": items, "next_cursor": None})
+            return
+
+        if path == "/api/comments/feed":
+            video_id = query.get("video_id", [None])[0]
+            items = STORE.list_comments_feed(video_id=video_id, limit=100)
+            self._send_json(200, {"items": items})
+            return
+
+        self._send_json(404, {"code": "NOT_FOUND", "message": f"Unknown route: {path}"})
+
+    def do_POST(self) -> None:  # noqa: N802
+        parsed = urlparse(self.path)
+        path = parsed.path.rstrip("/")
+
+        body = self._read_json_body()
+        if body is None:
+            self._send_json(422, {"code": "INVALID_JSON", "message": "Request body must be a JSON object."})
+            return
+
+        if path == "/api/comments":
+            idem_key = (
+                self.headers.get("Idempotency-Key")
+                or body.get("idempotency_key")
+                or ""
+            ).strip()
+            if not idem_key:
+                self._send_json(422, {"code": "MISSING_IDEMPOTENCY_KEY", "message": "Idempotency-Key is required."})
+                return
+
+            status, response_payload, _ = STORE.submit_comment(
+                idempotency_key=idem_key,
+                body=str(body.get("body", "")),
+                author=str(body.get("author", "YouTube User")),
+                source=str(body.get("source", "YouTube Video")),
+                video_id=str(body.get("video_id", "unknown")),
+                time_label=str(body.get("time", "Recently")),
+                external_comment_id=body.get("comment_id"),
+            )
+            self._send_json(status, response_payload)
+            return
+
+        if path == "/api/comments/batch":
+            raw_comments = body.get("comments", [])
+            if not isinstance(raw_comments, list) or len(raw_comments) > 16:
+                self._send_json(
+                    422,
+                    {
+                        "code": "INVALID_BATCH",
+                        "message": "comments must be a list of 1..16 items.",
+                    },
+                )
+                return
+
+            default_video_id = str(body.get("video_id", "unknown"))
+            default_source = str(body.get("source", "YouTube Video"))
+
+            published = 0
+            held = 0
+            pending = 0
+            duplicates = 0
+            results = []
+
+            for item in raw_comments:
+                if not isinstance(item, dict):
+                    continue
+                comment_id = str(item.get("comment_id", "")).strip()
+                idem_key = str(
+                    item.get("idempotency_key") or f"yt:{comment_id}"
+                ).strip()
+                status, res_payload, is_dup = STORE.submit_comment(
+                    idempotency_key=idem_key,
+                    body=str(item.get("body", "")),
+                    author=str(item.get("author", "YouTube User")),
+                    source=str(item.get("source") or default_source),
+                    video_id=str(item.get("video_id") or default_video_id),
+                    time_label=str(item.get("time", "Recently")),
+                    external_comment_id=comment_id or None,
+                )
+                results.append(res_payload)
+                if is_dup:
+                    duplicates += 1
+                else:
+                    c_status = res_payload.get("content_status")
+                    if c_status == "PUBLISHED":
+                        published += 1
+                    elif c_status == "HELD":
+                        held += 1
+                    else:
+                        pending += 1
+
+            self._send_json(
+                200,
+                {
+                    "processed": len(results),
+                    "published": published,
+                    "held": held,
+                    "pending": pending,
+                    "duplicates": duplicates,
+                    "items": results,
+                },
+            )
+            return
+
+        match_decision = re.fullmatch(r"/api/moderation/cases/([^/]+)/decision", path)
+        if match_decision:
+            case_id = match_decision.group(1)
+            status, res_payload = STORE.decide_case(
+                case_id=case_id,
+                action=str(body.get("action", "")),
+                reason=str(body.get("reason", "")),
+                expected_version=body.get("expected_version"),
+            )
+            self._send_json(status, res_payload)
+            return
+
+        self._send_json(404, {"code": "NOT_FOUND", "message": f"Unknown route: {path}"})
+
+
+def run_server(host: str = "127.0.0.1", port: int = 8000) -> None:
+    server = ThreadingHTTPServer((host, port), SafeSpaceRequestHandler)
+    print(f"SafeSpace Backend listening on http://{host}:{port} (analyzer={STORE.analyzer.mode})")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+
+
+if __name__ == "__main__":
+    host_env = os.environ.get("SAFESPACE_HOST", "127.0.0.1")
+    port_env = int(os.environ.get("SAFESPACE_PORT", "8000"))
+    run_server(host=host_env, port=port_env)
+
