@@ -52,7 +52,7 @@ class SafeSpaceRequestHandler(BaseHTTPRequestHandler):
             "Access-Control-Allow-Headers",
             "Content-Type, Idempotency-Key, Authorization",
         )
-        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
 
     def _send_json(self, status_code: int, payload: dict[str, Any]) -> None:
         data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
@@ -228,6 +228,45 @@ class SafeSpaceRequestHandler(BaseHTTPRequestHandler):
             return
 
         self._send_json(404, {"code": "NOT_FOUND", "message": f"Unknown route: {path}"})
+
+    def do_DELETE(self) -> None:  # noqa: N802
+        parsed = urlparse(self.path)
+        path = parsed.path.rstrip("/")
+        if path != "/api/comments":
+            self._send_json(404, {"code": "NOT_FOUND", "message": f"Unknown route: {path}"})
+            return
+
+        body = self._read_json_body()
+        if body is None or body.get("confirm") != "CLEAR_LOCAL_TEST_DATA":
+            self._send_json(
+                422,
+                {
+                    "code": "CONFIRMATION_REQUIRED",
+                    "message": "Cần xác nhận trước khi xóa dữ liệu thử nghiệm cục bộ.",
+                },
+            )
+            return
+
+        cleared, counts = STORE.clear_all_comment_data()
+        if not cleared:
+            self._send_json(
+                409,
+                {
+                    "code": "ANALYSIS_IN_PROGRESS",
+                    "message": f"Có {counts['processing']} bình luận đang được phân tích. Hãy đợi xử lý xong rồi thử lại.",
+                    "processing": counts["processing"],
+                },
+            )
+            return
+
+        self._send_json(
+            200,
+            {
+                "deleted_comments": counts["comments"],
+                "deleted_cases": counts["cases"],
+                "deleted_decisions": counts["decisions"],
+            },
+        )
 
 
 def run_server(host: str = "127.0.0.1", port: int = 8000) -> None:

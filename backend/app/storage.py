@@ -400,6 +400,26 @@ class SafeSpaceStore:
             row = conn.execute("SELECT COUNT(*) AS cnt FROM comments").fetchone()
         return int(row["cnt"] or 0)
 
+    def clear_all_comment_data(self) -> tuple[bool, dict[str, int]]:
+        """Clear local test records after refusing while model inference is in flight."""
+        with self._lock, self._connect() as conn:
+            processing_row = conn.execute(
+                "SELECT COUNT(*) AS cnt FROM comments WHERE analysis_status = 'PROCESSING'"
+            ).fetchone()
+            processing_count = int(processing_row["cnt"] or 0)
+            if processing_count:
+                return False, {"processing": processing_count}
+
+            counts = {
+                "comments": int(conn.execute("SELECT COUNT(*) FROM comments").fetchone()[0]),
+                "cases": int(conn.execute("SELECT COUNT(*) FROM moderation_cases").fetchone()[0]),
+                "decisions": int(conn.execute("SELECT COUNT(*) FROM moderation_decisions").fetchone()[0]),
+            }
+            conn.execute("DELETE FROM moderation_decisions")
+            conn.execute("DELETE FROM moderation_cases")
+            conn.execute("DELETE FROM comments")
+        return True, counts
+
     def list_queue_cases(self, order: str = "priority") -> list[dict[str, Any]]:
         order_by = {
             "priority": """

@@ -31,8 +31,8 @@
     },
     {
       "path": "backend/README.md",
-      "size": 3776,
-      "sha256": "dc999d2d29ac6368e198fcc58008d5be13863e8f4be2eea63d21fec4fc1c6606"
+      "size": 4370,
+      "sha256": "b86aaa4b54a8ec87a8049ef0d82a36c81f626fa242ffce5bcdcef6545aafaa12"
     },
     {
       "path": "backend/app/.gitkeep",
@@ -51,13 +51,13 @@
     },
     {
       "path": "backend/app/server.py",
-      "size": 9888,
-      "sha256": "a4d8ea44fe99113b0bbbbcccb1ad2cfc8fbf43ab5649ee212ddac4a60bc25b46"
+      "size": 11268,
+      "sha256": "fd3f6fde7868402a0a50749dc307d1d0abbb508c3c3ea8b9fc83e90a6e4db568"
     },
     {
       "path": "backend/app/storage.py",
-      "size": 23760,
-      "sha256": "318294af97885cd54b25d7aa45b1d668f504e83db87254dcc44941f22f257264"
+      "size": 24822,
+      "sha256": "b4b9a97d1b2c00f4fd6f7dc816e61a67368b85798e9beb239434c447f827d745"
     },
     {
       "path": "config/routing_policy_v1.candidate.yaml",
@@ -201,8 +201,8 @@
     },
     {
       "path": "frontend/src/App.tsx",
-      "size": 34318,
-      "sha256": "eb999757d96bb719aaed4bea571ad2b11237d5eb7723a3ccaaa55944793e20aa"
+      "size": 36836,
+      "sha256": "c76bacef38e35a226ac23ea297c288f07c6c36f23013f961d14e56a162eae518"
     },
     {
       "path": "frontend/src/main.tsx",
@@ -211,8 +211,8 @@
     },
     {
       "path": "frontend/src/styles.css",
-      "size": 33350,
-      "sha256": "1f125bc0242853feefe0676dd937000d9bb34c7922b48a8b77e4a613f7a2c9b6"
+      "size": 33826,
+      "sha256": "08a855fc5750c3b0be7aadd202650acea494ec155fe409f6d7e37c88c41475da"
     },
     {
       "path": "frontend/src/vite-env.d.ts",

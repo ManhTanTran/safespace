@@ -98,6 +98,11 @@ h1, h2, h3, p { margin-top: 0; }
 .button-secondary, .button-outline, .button-danger { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 33px; padding: 0 10px; color: #bac3cf; background: #171d28; border: 1px solid #303a49; border-radius: 7px; font-size: 10px; font-weight: 600; transition: color 160ms ease, background 160ms ease, border-color 160ms ease; }
 .button-secondary:hover { color: #edf3fa; background: #202a38; border-color: #445163; }
 .export-button { margin-bottom: 2px; }
+.page-heading-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 7px; }
+.clear-data-button { margin-bottom: 2px; color: #e9a4a1; background: #21171b; border-color: #58383d; }
+.clear-data-button:hover:not(:disabled) { color: #ffd0ce; background: #382025; border-color: #895052; }
+.clear-data-button:disabled { cursor: not-allowed; opacity: .48; }
+.page-heading-actions > .button-secondary:not(.export-button) { margin-bottom: 2px; }
 .metric-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 11px; margin-bottom: 16px; }
 .metric-card { position: relative; min-height: 105px; padding: 12px 14px; overflow: hidden; border: 1px solid #232c39; border-radius: 10px; background: linear-gradient(135deg, #111722, #0f141d); }
 .metric-icon { display: grid; place-items: center; width: 27px; height: 27px; border-radius: 7px; }

@@ -26,6 +26,7 @@ import {
   ShieldCheck,
   Sparkles,
   ThumbsUp,
+  Trash2,
   UserRound,
   Users,
   X,
@@ -65,6 +66,7 @@ type FeedComment = {
 };
 
 const BACKEND_URL = 'http://127.0.0.1:8000';
+const SAMPLE_CASES_HIDDEN_KEY = 'safespace-sample-cases-hidden';
 
 const seedCases: ReviewCase[] = [
   {
@@ -123,7 +125,9 @@ const decisionReasons = [
 function App() {
   const [page, setPage] = useState<'queue' | 'embed'>('queue');
   const [localCases, setLocalCases] = useState<ReviewCase[]>(seedCases);
+  const [sampleCasesHidden, setSampleCasesHidden] = useState(() => window.localStorage.getItem(SAMPLE_CASES_HIDDEN_KEY) === 'true');
   const [liveCases, setLiveCases] = useState<ReviewCase[]>([]);
+  const [clearingData, setClearingData] = useState(false);
   const [backendOnline, setBackendOnline] = useState(false);
   const [totalIngested, setTotalIngested] = useState(0);
   const [pendingAnalysis, setPendingAnalysis] = useState(0);
@@ -191,8 +195,8 @@ function App() {
   }, [syncWithBackend]);
 
   const cases = useMemo(() => {
-    return [...liveCases, ...localCases];
-  }, [liveCases, localCases]);
+    return [...liveCases, ...(sampleCasesHidden ? [] : localCases)];
+  }, [liveCases, localCases, sampleCasesHidden]);
 
   const visibleCases = useMemo(() => {
     const term = query.trim().toLowerCase();
@@ -257,6 +261,45 @@ function App() {
       : item));
     setNotice(`${selectedCase.id}: ${action.toLowerCase()} in this session.`);
     setReason('');
+  }
+
+  async function clearOldCommentData() {
+    if (!backendOnline || clearingData) return;
+    const confirmed = window.confirm(
+      'Xóa toàn bộ bình luận, điểm model, hàng duyệt và quyết định đã lưu trên máy này? Không thể hoàn tác. Hãy dừng quét extension trước khi xóa. Các mục mẫu SS chỉ bị ẩn khỏi danh sách và có thể bật lại.'
+    );
+    if (!confirmed) return;
+
+    setClearingData(true);
+    try {
+      const res = await fetch(`${BACKEND_URL}/api/comments`, {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ confirm: 'CLEAR_LOCAL_TEST_DATA' }),
+      });
+      const payload = await res.json().catch(() => null);
+      if (!res.ok) {
+        setNotice(payload?.message || 'Backend chưa xóa được dữ liệu. Vui lòng thử lại.');
+        return;
+      }
+
+      window.localStorage.setItem(SAMPLE_CASES_HIDDEN_KEY, 'true');
+      setSampleCasesHidden(true);
+      setFilter('all');
+      setQuery('');
+      setSelectedId('');
+      await syncWithBackend(false);
+      setNotice(`Đã xóa ${payload.deleted_comments} bình luận, ${payload.deleted_cases} case và ${payload.deleted_decisions} quyết định. Có thể bắt đầu quét video mới.`);
+    } catch {
+      setNotice('Không kết nối được backend; dữ liệu chưa được xóa.');
+    } finally {
+      setClearingData(false);
+    }
+  }
+
+  function restoreSampleCases() {
+    window.localStorage.removeItem(SAMPLE_CASES_HIDDEN_KEY);
+    setSampleCasesHidden(false);
   }
 
   async function submitComment(event: FormEvent<HTMLFormElement>) {
@@ -388,7 +431,13 @@ function App() {
             <>
               <div className="page-heading">
                 <div><div className="eyebrow"><span className="eyebrow-line" /> MODERATION WORKSPACE</div><h1>Review queue</h1><p>Give every report a thoughtful, consistent review.</p></div>
-                <button className="button-secondary export-button" onClick={() => void syncWithBackend(true)}><ArrowDownUp size={15} /> Đồng bộ YouTube</button>
+                <div className="page-heading-actions">
+                  {sampleCasesHidden && <button className="button-secondary" onClick={restoreSampleCases}><Sparkles size={14} /> Hiện case mẫu</button>}
+                  <button className="button-secondary export-button" onClick={() => void syncWithBackend(true)}><ArrowDownUp size={15} /> Đồng bộ YouTube</button>
+                  <button className="button-danger clear-data-button" onClick={() => void clearOldCommentData()} disabled={!backendOnline || clearingData} title="Xóa toàn bộ dữ liệu bình luận thử nghiệm trong backend cục bộ">
+                    <Trash2 size={14} /> {clearingData ? 'Đang xóa…' : 'Xóa dữ liệu cũ'}
+                  </button>
+                </div>
               </div>
 
               <section className="metric-grid" aria-label="Sample queue summary">
