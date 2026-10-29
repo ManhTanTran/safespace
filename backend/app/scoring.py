@@ -37,6 +37,7 @@ HIGH_PRIORITY_LABELS: frozenset[str] = frozenset(
 
 MAX_CHARS = 5000
 MAX_TOKENS = 256
+MODEL_BATCH_SIZE = 16
 
 
 @dataclass(frozen=True)
@@ -160,19 +161,60 @@ class ToxicityAnalyzer:
                 }
                 return self._route_scores(scores, prediction.release_id, "distilbert_bundle")
             except Exception as exc:
-                return AnalysisOutcome(
-                    analysis_status="FAILED",
-                    content_status="PENDING",
-                    scores={label: 0.0 for label in LABEL_ORDER},
-                    flagged_labels=[],
-                    priority="High",
-                    reason=f"ML inference error ({type(exc).__name__}) — fail-closed manual review",
-                    release_id=self.release_id,
-                    score_source="distilbert_bundle",
-                )
+                return self._inference_failed(exc)
 
         scores = self._heuristic_scores(cleaned)
         return self._route_scores(scores, self.release_id, "heuristic_fallback")
+
+    def analyze_batch(self, texts: list[str]) -> list[AnalysisOutcome]:
+        """Analyze a queue slice while respecting the ML contract's 16-text limit."""
+        if not texts:
+            return []
+        if self._bundle_engine is None:
+            return [self.analyze(text) for text in texts]
+
+        outcomes: list[AnalysisOutcome | None] = [None] * len(texts)
+        valid_indices: list[int] = []
+        valid_texts: list[str] = []
+        for index, text in enumerate(texts):
+            cleaned = (text or "").strip()
+            approx_tokens = len(re.findall(r"\w+|[^\w\s]", cleaned))
+            if not cleaned or len(cleaned) > MAX_CHARS or approx_tokens > MAX_TOKENS:
+                outcomes[index] = self.analyze(text)
+                continue
+            valid_indices.append(index)
+            valid_texts.append(cleaned)
+
+        for start in range(0, len(valid_texts), MODEL_BATCH_SIZE):
+            indices = valid_indices[start : start + MODEL_BATCH_SIZE]
+            batch = valid_texts[start : start + MODEL_BATCH_SIZE]
+            try:
+                predictions = self._bundle_engine.predict_batch(batch)
+                for index, prediction in zip(indices, predictions, strict=True):
+                    scores = {
+                        label: round(float(prediction.scores[label]), 4)
+                        for label in LABEL_ORDER
+                    }
+                    outcomes[index] = self._route_scores(
+                        scores, prediction.release_id, "distilbert_bundle"
+                    )
+            except Exception as exc:
+                for index in indices:
+                    outcomes[index] = self._inference_failed(exc)
+
+        return [outcome for outcome in outcomes if outcome is not None]
+
+    def _inference_failed(self, exc: Exception) -> AnalysisOutcome:
+        return AnalysisOutcome(
+            analysis_status="FAILED",
+            content_status="PENDING",
+            scores={label: 0.0 for label in LABEL_ORDER},
+            flagged_labels=[],
+            priority="High",
+            reason=f"ML inference error ({type(exc).__name__}) — fail-closed manual review",
+            release_id=self.release_id,
+            score_source="distilbert_bundle",
+        )
 
     def _heuristic_scores(self, text: str) -> dict[str, float]:
         lower = text.lower()

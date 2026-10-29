@@ -13,8 +13,12 @@
   let isScanning = false;
   let mutationObserver = null;
   let debounceTimer = null;
+  let retryTimer = null;
   let currentVideoId = null;
   const scannedCommentIds = new Set();
+  const pendingCommentIds = new Set();
+  const retryCommentIds = new Set();
+  const RETRY_BATCH_SIZE = 16;
 
   function getVideoId() {
     try {
@@ -113,7 +117,7 @@
     };
   }
 
-  function scanVisibleComments() {
+  function scanVisibleComments(onlyIds = null, maxNewComments = Number.POSITIVE_INFINITY) {
     const videoId = getVideoId();
     if (!videoId) {
       return {
@@ -130,6 +134,8 @@
     if (currentVideoId !== videoId) {
       currentVideoId = videoId;
       scannedCommentIds.clear();
+      pendingCommentIds.clear();
+      retryCommentIds.clear();
     }
 
     const videoTitle = getVideoTitle(videoId);
@@ -140,17 +146,19 @@
     const newComments = [];
     const seenInPass = new Set();
 
-    commentNodes.forEach((node) => {
+    for (const node of commentNodes) {
+      if (newComments.length >= maxNewComments) break;
       const data = extractCommentFromElement(node, videoId, videoTitle);
-      if (!data) return;
-      if (seenInPass.has(data.comment_id)) return;
+      if (!data) continue;
+      if (onlyIds && !onlyIds.has(data.comment_id)) continue;
+      if (seenInPass.has(data.comment_id)) continue;
       seenInPass.add(data.comment_id);
 
-      if (!scannedCommentIds.has(data.comment_id)) {
-        scannedCommentIds.add(data.comment_id);
+      if (!scannedCommentIds.has(data.comment_id) && !pendingCommentIds.has(data.comment_id)) {
+        pendingCommentIds.add(data.comment_id);
         newComments.push(data);
       }
-    });
+    }
 
     return {
       ok: true,
@@ -173,12 +181,7 @@
         if (!isScanning) return;
         const result = scanVisibleComments();
         if (result.ok && result.newComments.length > 0) {
-          chrome.runtime.sendMessage({
-            type: "SAFESPACE_INGEST_BATCH",
-            videoId: result.videoId,
-            videoTitle: result.videoTitle,
-            comments: result.newComments
-          });
+          sendDiscoveredComments(result.newComments, result.videoId, result.videoTitle);
         }
       }, 600);
     });
@@ -191,10 +194,74 @@
       clearTimeout(debounceTimer);
       debounceTimer = null;
     }
+    if (retryTimer) {
+      clearTimeout(retryTimer);
+      retryTimer = null;
+    }
     if (mutationObserver) {
       mutationObserver.disconnect();
       mutationObserver = null;
     }
+  }
+
+  function settleCommentIds(commentIds, acceptedIds, rejectedIds, retryableIds, retryAll = false) {
+    const accepted = new Set((acceptedIds || []).map(String));
+    const rejected = new Set((rejectedIds || []).map(String));
+    const retryable = new Set((retryableIds || []).map(String));
+    for (const id of commentIds || []) {
+      const normalizedId = String(id);
+      pendingCommentIds.delete(normalizedId);
+      if (accepted.has(normalizedId) || rejected.has(normalizedId)) {
+        scannedCommentIds.add(normalizedId);
+        retryCommentIds.delete(normalizedId);
+      } else if (retryable.has(normalizedId) || retryAll) {
+        retryCommentIds.add(normalizedId);
+      }
+    }
+  }
+
+  function scheduleRetry(videoId, commentIds = []) {
+    for (const id of commentIds) retryCommentIds.add(String(id));
+    if (!isScanning || retryTimer) return;
+    retryTimer = setTimeout(() => {
+      retryTimer = null;
+      if (!isScanning || getVideoId() !== videoId) return;
+      const retryIds = Array.from(retryCommentIds).slice(0, RETRY_BATCH_SIZE);
+      if (retryIds.length === 0) return;
+      const result = scanVisibleComments(new Set(retryIds), RETRY_BATCH_SIZE);
+      if (result.ok && result.newComments.length > 0) {
+        for (const comment of result.newComments) retryCommentIds.delete(comment.comment_id);
+        sendDiscoveredComments(result.newComments, result.videoId, result.videoTitle);
+      } else {
+        for (const id of retryIds) retryCommentIds.delete(id);
+        if (retryCommentIds.size > 0) scheduleRetry(videoId);
+      }
+    }, 3000);
+  }
+
+  function sendDiscoveredComments(comments, videoId, videoTitle) {
+    const commentIds = comments.map((comment) => comment.comment_id);
+    chrome.runtime.sendMessage({
+      type: "SAFESPACE_INGEST_BATCH",
+      videoId,
+      videoTitle,
+      comments
+    }).then((result) => {
+      const acceptedIds = result?.acceptedCommentIds || [];
+      const rejectedIds = result?.rejectedCommentIds || [];
+      const retryableIds = [...(result?.retryableCommentIds || [])];
+      if (!result?.ok) {
+        const handled = new Set([...acceptedIds, ...rejectedIds, ...retryableIds].map(String));
+        for (const id of commentIds) {
+          if (!handled.has(String(id))) retryableIds.push(id);
+        }
+      }
+      settleCommentIds(commentIds, acceptedIds, rejectedIds, retryableIds);
+      if (retryCommentIds.size > 0) scheduleRetry(videoId);
+    }).catch(() => {
+      settleCommentIds(commentIds, [], [], commentIds);
+      scheduleRetry(videoId);
+    });
   }
 
   window.addEventListener("yt-navigate-finish", () => {
@@ -202,6 +269,8 @@
     if (nextVideoId !== currentVideoId) {
       currentVideoId = nextVideoId;
       scannedCommentIds.clear();
+      pendingCommentIds.clear();
+      retryCommentIds.clear();
       stopScanningObserver();
     }
   });
@@ -230,6 +299,8 @@
     if (message.type === "SAFESPACE_SCAN_NOW") {
       if (message.rescanAll === true) {
         scannedCommentIds.clear();
+        pendingCommentIds.clear();
+        retryCommentIds.clear();
       }
 
       startScanningObserver();
@@ -238,6 +309,22 @@
         ...scanResult,
         isScanning
       });
+      return true;
+    }
+
+    if (message.type === "SAFESPACE_SETTLE_COMMENTS") {
+      settleCommentIds(
+        message.commentIds || [],
+        message.acceptedCommentIds || [],
+        message.rejectedCommentIds || [],
+        message.retryableCommentIds || [],
+        message.retryAll === true
+      );
+      if (message.retryAll || (message.retryableCommentIds || []).length > 0) {
+        const retryIds = message.retryableCommentIds || [];
+        scheduleRetry(getVideoId(), retryIds.length ? retryIds : message.commentIds || []);
+      }
+      sendResponse({ ok: true });
       return true;
     }
 

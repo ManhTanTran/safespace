@@ -15,26 +15,25 @@ async function getBackendUrl() {
 
 async function updateStats(delta) {
   const stored = await chrome.storage.local.get(["scanStats"]);
-  const current = stored.scanStats || {
+  const current = {
     totalScanned: 0,
     totalSent: 0,
-    publishedCount: 0,
-    heldCount: 0,
-    pendingCount: 0,
+    queuedCount: 0,
     duplicateCount: 0,
+    errorCount: 0,
     lastVideoId: "",
     lastVideoTitle: "",
     lastScanAt: null,
-    lastError: null
+    lastError: null,
+    ...(stored.scanStats || {})
   };
 
   const updated = {
     totalScanned: current.totalScanned + (delta.totalScanned || 0),
     totalSent: current.totalSent + (delta.totalSent || 0),
-    publishedCount: current.publishedCount + (delta.publishedCount || 0),
-    heldCount: current.heldCount + (delta.heldCount || 0),
-    pendingCount: current.pendingCount + (delta.pendingCount || 0),
+    queuedCount: current.queuedCount + (delta.queuedCount || 0),
     duplicateCount: current.duplicateCount + (delta.duplicateCount || 0),
+    errorCount: current.errorCount + (delta.errorCount || 0),
     lastVideoId: delta.videoId || current.lastVideoId,
     lastVideoTitle: delta.videoTitle || current.lastVideoTitle,
     lastScanAt: new Date().toISOString(),
@@ -42,8 +41,8 @@ async function updateStats(delta) {
   };
 
   await chrome.storage.local.set({ scanStats: updated });
-  if (updated.heldCount > 0) {
-    chrome.action.setBadgeText({ text: String(updated.heldCount) });
+  if (updated.errorCount > 0) {
+    chrome.action.setBadgeText({ text: String(updated.errorCount) });
     chrome.action.setBadgeBackgroundColor({ color: "#DC2626" });
   } else if (updated.totalSent > 0) {
     chrome.action.setBadgeText({ text: String(updated.totalSent) });
@@ -58,24 +57,27 @@ async function ingestCommentsToBackend(comments, videoId, videoTitle) {
     return {
       ok: true,
       sent: 0,
-      published: 0,
-      held: 0,
-      pending: 0,
+      queued: 0,
       duplicates: 0,
+      errors: 0,
       stats: stored.scanStats || null
     };
   }
 
   const backendUrl = await getBackendUrl();
-  let published = 0;
-  let held = 0;
-  let pending = 0;
+  let queued = 0;
   let duplicates = 0;
+  let errors = 0;
   let sent = 0;
+  const acceptedCommentIds = [];
+  const retryableCommentIds = [];
+  const rejectedCommentIds = [];
+  let currentChunk = [];
 
   try {
     for (let i = 0; i < comments.length; i += MAX_BATCH_SIZE) {
       const chunk = comments.slice(i, i + MAX_BATCH_SIZE);
+      currentChunk = chunk;
       const response = await fetch(`${backendUrl}/api/comments/batch`, {
         method: "POST",
         headers: {
@@ -94,38 +96,62 @@ async function ingestCommentsToBackend(comments, videoId, videoTitle) {
       }
 
       const result = await response.json();
-      sent += result.processed || chunk.length;
-      published += result.published || 0;
-      held += result.held || 0;
-      pending += result.pending || 0;
+      sent += typeof result.accepted === "number"
+        ? result.accepted
+        : (typeof result.processed === "number" ? result.processed : chunk.length);
+      queued += result.queued || 0;
       duplicates += result.duplicates || 0;
+      errors += result.error_count || 0;
+      const itemResults = result.items || [];
+      for (let j = 0; j < itemResults.length; j += 1) {
+        const item = itemResults[j];
+        const status = Number(item.http_status);
+        const commentId = item.comment_id || chunk[j]?.comment_id;
+        if (!commentId) continue;
+        if (status < 400) {
+          acceptedCommentIds.push(String(commentId));
+        } else if (status === 429 || status >= 500) {
+          retryableCommentIds.push(String(commentId));
+        } else {
+          rejectedCommentIds.push(String(commentId));
+        }
+      }
+      currentChunk = [];
     }
 
     const stats = await updateStats({
       totalScanned: comments.length,
       totalSent: sent,
-      publishedCount: published,
-      heldCount: held,
-      pendingCount: pending,
+      queuedCount: queued,
       duplicateCount: duplicates,
+      errorCount: errors,
       videoId,
       videoTitle,
-      error: null
+      error: errors ? `${errors} comment(s) were not accepted` : null
     });
 
     return {
       ok: true,
       sent,
-      published,
-      held,
-      pending,
+      queued,
       duplicates,
+      errors,
+      acceptedCommentIds,
+      retryableCommentIds,
+      rejectedCommentIds,
       stats
     };
   } catch (err) {
     const errorMessage = err instanceof Error ? err.message : String(err);
+    const accepted = new Set(acceptedCommentIds);
+    for (const item of currentChunk) {
+      if (item.comment_id && !accepted.has(String(item.comment_id))) {
+        retryableCommentIds.push(String(item.comment_id));
+      }
+    }
     const stats = await updateStats({
       totalScanned: comments.length,
+      errorCount: comments.length,
       videoId,
       videoTitle,
       error: errorMessage
@@ -133,6 +159,9 @@ async function ingestCommentsToBackend(comments, videoId, videoTitle) {
     return {
       ok: false,
       error: errorMessage,
+      acceptedCommentIds,
+      retryableCommentIds,
+      rejectedCommentIds,
       stats
     };
   }
@@ -156,10 +185,9 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     const empty = {
       totalScanned: 0,
       totalSent: 0,
-      publishedCount: 0,
-      heldCount: 0,
-      pendingCount: 0,
+      queuedCount: 0,
       duplicateCount: 0,
+      errorCount: 0,
       lastVideoId: "",
       lastVideoTitle: "",
       lastScanAt: null,

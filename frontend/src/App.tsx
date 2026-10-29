@@ -34,6 +34,7 @@ import type { ReactNode } from 'react';
 
 type Status = 'needs-review' | 'decided';
 type FilterKey = 'all' | 'needs-review' | 'high-priority' | 'decided';
+type QueueOrder = 'priority' | 'oldest' | 'newest';
 type Decision = 'Approved' | 'Hidden' | 'Needs further review';
 
 type ReviewCase = {
@@ -125,8 +126,11 @@ function App() {
   const [liveCases, setLiveCases] = useState<ReviewCase[]>([]);
   const [backendOnline, setBackendOnline] = useState(false);
   const [totalIngested, setTotalIngested] = useState(0);
+  const [pendingAnalysis, setPendingAnalysis] = useState(0);
+  const [processingAnalysis, setProcessingAnalysis] = useState(0);
   const [selectedId, setSelectedId] = useState(seedCases[0].id);
   const [filter, setFilter] = useState<FilterKey>('all');
+  const [queueOrder, setQueueOrder] = useState<QueueOrder>('priority');
   const [query, setQuery] = useState('');
   const [reason, setReason] = useState('');
   const [notice, setNotice] = useState('');
@@ -140,22 +144,26 @@ function App() {
 
   const syncWithBackend = useCallback(async (showFeedback = false) => {
     try {
-      const [queueRes, feedRes] = await Promise.all([
-        fetch(`${BACKEND_URL}/api/moderation/queue`),
+      const [queueRes, feedRes, healthRes] = await Promise.all([
+        fetch(`${BACKEND_URL}/api/moderation/queue?order=${queueOrder}`),
         fetch(`${BACKEND_URL}/api/comments/feed`),
+        fetch(`${BACKEND_URL}/health`),
       ]);
-      if (!queueRes.ok || !feedRes.ok) {
+      if (!queueRes.ok || !feedRes.ok || !healthRes.ok) {
         setBackendOnline(false);
         return;
       }
       const queueData = await queueRes.json();
       const feedData = await feedRes.json();
+      const healthData = await healthRes.json();
       const fetchedCases: ReviewCase[] = Array.isArray(queueData.items) ? queueData.items : [];
       const fetchedFeed: FeedComment[] = Array.isArray(feedData.items) ? feedData.items : [];
 
       setBackendOnline(true);
       setLiveCases(fetchedCases);
-      setTotalIngested(fetchedFeed.length);
+      setTotalIngested(Number(healthData.total_comments ?? feedData.total_count ?? fetchedFeed.length));
+      setPendingAnalysis(Number(healthData.pending_analysis || 0));
+      setProcessingAnalysis(Number(healthData.processing_analysis || 0));
 
       const publishedFeed = fetchedFeed.filter((c) => c.content_status === 'PUBLISHED');
       if (publishedFeed.length > 0) {
@@ -172,7 +180,7 @@ function App() {
     } catch {
       setBackendOnline(false);
     }
-  }, []);
+  }, [queueOrder]);
 
   useEffect(() => {
     void syncWithBackend(false);
@@ -206,7 +214,11 @@ function App() {
     }
     if (!selectedCase) return;
 
-    if (selectedCase.id.startsWith('YT-') && backendOnline) {
+    if (selectedCase.id.startsWith('YT-')) {
+      if (!backendOnline) {
+        setNotice('Backend hiện không kết nối; quyết định chưa được lưu.');
+        return;
+      }
       try {
         const res = await fetch(`${BACKEND_URL}/api/moderation/cases/${selectedCase.id}/decision`, {
           method: 'POST',
@@ -226,8 +238,17 @@ function App() {
           setReason('');
           return;
         }
+        if (res.status === 409) {
+          await syncWithBackend(false);
+          setNotice('Case vừa được cập nhật ở nơi khác. Đã tải lại dữ liệu; hãy kiểm tra trước khi quyết định tiếp.');
+        } else {
+          const errorData = await res.json().catch(() => null);
+          setNotice(errorData?.message || 'Backend chưa lưu được quyết định. Vui lòng thử lại.');
+        }
+        return;
       } catch {
-        // Fallback to local state update
+        setNotice('Không kết nối được Backend; quyết định chưa được lưu.');
+        return;
       }
     }
 
@@ -263,15 +284,21 @@ function App() {
           const payload = await res.json();
           setComment('');
           await syncWithBackend(false);
-          if (payload.content_status === 'HELD') {
+          if (payload.analysis_status === 'PENDING' || payload.content_status === 'PENDING') {
+            setNotice('Backend đã nhận bình luận và xếp vào hàng chờ phân tích. Kết quả sẽ tự cập nhật sau.');
+          } else if (payload.content_status === 'HELD') {
             setNotice('Bình luận có dấu hiệu vi phạm (HELD) -> Đã chuyển sang Review Queue để Moderator duyệt!');
           } else {
             setNotice('Bình luận an toàn (PUBLISHED) -> Đã hiển thị trong thảo luận!');
           }
           return;
         }
+        const errorData = await res.json().catch(() => null);
+        setNotice(errorData?.message || 'Backend chưa nhận được bình luận. Vui lòng thử lại.');
+        return;
       } catch {
-        // Fallback below
+        setNotice('Không kết nối được Backend; bình luận chưa được gửi.');
+        return;
       }
     }
 
@@ -345,12 +372,12 @@ function App() {
             <div>
               <strong>
                 {backendOnline
-                  ? `Kết nối Extension thành công · Đã nhận ${totalIngested} bình luận từ YouTube (${liveCases.length} case cần duyệt)`
+                  ? `Đã nhận ${totalIngested} bình luận · ${pendingAnalysis} chờ phân tích · ${liveCases.length} case cần duyệt`
                   : 'Interactive prototype · sample data only'}
               </strong>
               <span>
                 {backendOnline
-                  ? 'Các bình luận quét từ YouTube Extension sẽ tự động phân loại 6 nhãn và cập nhật tại đây mỗi 3 giây.'
+                  ? `Backend nhận bình luận ngay rồi xử lý nền theo hàng chờ. Hiện có ${processingAnalysis} bình luận đang phân tích; dashboard cập nhật mỗi 3 giây.`
                   : 'Cases and signals are synthetic. Start backend on port 8000 to receive live YouTube comments.'}
               </span>
             </div>
@@ -368,7 +395,7 @@ function App() {
                 <Metric icon={<Inbox size={17} />} label="Open cases" value={String(openCases).padStart(2, '0')} detail={`${liveCases.filter((c) => c.status === 'needs-review').length} từ YouTube Extension`} tone="blue" />
                 <Metric icon={<Flag size={17} />} label="High priority" value={String(highPriority).padStart(2, '0')} detail="Severe / Threat / Hate" tone="amber" />
                 <Metric icon={<UserRound size={17} />} label="YouTube Scanned" value={String(totalIngested).padStart(2, '0')} detail="Tổng cmt đã thu thập" tone="violet" />
-                <Metric icon={<Clock3 size={17} />} label="Backend API" value={backendOnline ? 'ON' : 'OFF'} detail="http://127.0.0.1:8000" tone="green" />
+                <Metric icon={<Clock3 size={17} />} label="Backend API" value={backendOnline ? 'ON' : 'OFF'} detail={`${pendingAnalysis} chờ · ${processingAnalysis} đang xử lý`} tone="green" />
               </section>
 
               <div className="workbench">
@@ -379,6 +406,13 @@ function App() {
                   </div>
                   <div className="queue-controls">
                     <label className="search-box"><Search size={15} /><input aria-label="Search cases" placeholder="Search cases..." value={query} onChange={(event) => setQuery(event.target.value)} /><kbd>⌘ K</kbd></label>
+                    <label className="queue-sort">Thứ tự
+                      <select aria-label="Thứ tự bình luận" value={queueOrder} onChange={(event) => setQueueOrder(event.target.value as QueueOrder)}>
+                        <option value="priority">Ưu tiên</option>
+                        <option value="oldest">Cũ trước</option>
+                        <option value="newest">Mới trước</option>
+                      </select>
+                    </label>
                     <div className="filter-tabs" role="group" aria-label="Filter cases">
                       {filters.map((item) => <button key={item.id} aria-pressed={filter === item.id} className={filter === item.id ? 'selected' : ''} onClick={() => setFilter(item.id)}>{item.label}{item.id === 'needs-review' && <span>{openCases}</span>}</button>)}
                     </div>

@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import ipaddress
 import json
 import os
 import re
+import threading
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
@@ -13,13 +15,39 @@ from .storage import SafeSpaceStore
 
 
 STORE = SafeSpaceStore()
+WORKER_STOP = threading.Event()
+
+
+def _analysis_worker() -> None:
+    """Drain persisted model jobs in bounded groups without blocking HTTP requests."""
+    while not WORKER_STOP.is_set():
+        try:
+            processed = STORE.process_pending_batch(batch_size=100)
+        except Exception as exc:
+            print(f"Worker phân tích gặp lỗi {type(exc).__name__}; sẽ đưa công việc chưa xong về hàng chờ.")
+            try:
+                STORE.requeue_processing_comments()
+            except Exception:
+                pass
+            WORKER_STOP.wait(timeout=1.0)
+            continue
+        if processed == 0:
+            STORE.work_available.wait(timeout=1.0)
+            STORE.work_available.clear()
 
 
 class SafeSpaceRequestHandler(BaseHTTPRequestHandler):
     server_version = "SafeSpaceBackend/0.1"
 
     def _send_cors_headers(self) -> None:
-        self.send_header("Access-Control-Allow-Origin", "*")
+        origin = self.headers.get("Origin", "")
+        local_origins = {
+            "http://127.0.0.1:5173",
+            "http://localhost:5173",
+        }
+        if origin in local_origins or origin.startswith("chrome-extension://"):
+            self.send_header("Access-Control-Allow-Origin", origin)
+            self.send_header("Vary", "Origin")
         self.send_header(
             "Access-Control-Allow-Headers",
             "Content-Type, Idempotency-Key, Authorization",
@@ -57,8 +85,7 @@ class SafeSpaceRequestHandler(BaseHTTPRequestHandler):
         query = parse_qs(parsed.query)
 
         if path == "/health":
-            cases = STORE.list_queue_cases()
-            feed = STORE.list_comments_feed(limit=200)
+            stats = STORE.get_pipeline_stats()
             self._send_json(
                 200,
                 {
@@ -67,21 +94,30 @@ class SafeSpaceRequestHandler(BaseHTTPRequestHandler):
                     "analyzer_mode": STORE.analyzer.mode,
                     "release_id": STORE.analyzer.release_id,
                     "policy_id": "safespace-routing-v1-candidate",
-                    "total_comments": len(feed),
-                    "total_cases": len(cases),
+                    **stats,
                 },
             )
             return
 
         if path == "/api/moderation/queue":
-            items = STORE.list_queue_cases()
+            order = query.get("order", ["priority"])[0]
+            if order not in {"priority", "oldest", "newest"}:
+                self._send_json(
+                    422,
+                    {
+                        "code": "INVALID_SORT_ORDER",
+                        "message": "order chỉ nhận priority, oldest hoặc newest.",
+                    },
+                )
+                return
+            items = STORE.list_queue_cases(order=order)
             self._send_json(200, {"items": items, "next_cursor": None})
             return
 
         if path == "/api/comments/feed":
             video_id = query.get("video_id", [None])[0]
             items = STORE.list_comments_feed(video_id=video_id, limit=100)
-            self._send_json(200, {"items": items})
+            self._send_json(200, {"items": items, "total_count": STORE.count_comments()})
             return
 
         self._send_json(404, {"code": "NOT_FOUND", "message": f"Unknown route: {path}"})
@@ -96,11 +132,12 @@ class SafeSpaceRequestHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/comments":
-            idem_key = (
+            idem_value = (
                 self.headers.get("Idempotency-Key")
                 or body.get("idempotency_key")
                 or ""
-            ).strip()
+            )
+            idem_key = str(idem_value).strip()
             if not idem_key:
                 self._send_json(422, {"code": "MISSING_IDEMPOTENCY_KEY", "message": "Idempotency-Key is required."})
                 return
@@ -119,7 +156,11 @@ class SafeSpaceRequestHandler(BaseHTTPRequestHandler):
 
         if path == "/api/comments/batch":
             raw_comments = body.get("comments", [])
-            if not isinstance(raw_comments, list) or len(raw_comments) > 16:
+            if (
+                not isinstance(raw_comments, list)
+                or not 1 <= len(raw_comments) <= 16
+                or any(not isinstance(item, dict) for item in raw_comments)
+            ):
                 self._send_json(
                     422,
                     {
@@ -132,19 +173,18 @@ class SafeSpaceRequestHandler(BaseHTTPRequestHandler):
             default_video_id = str(body.get("video_id", "unknown"))
             default_source = str(body.get("source", "YouTube Video"))
 
-            published = 0
-            held = 0
-            pending = 0
+            queued = 0
             duplicates = 0
+            errors = 0
             results = []
 
             for item in raw_comments:
-                if not isinstance(item, dict):
-                    continue
                 comment_id = str(item.get("comment_id", "")).strip()
-                idem_key = str(
-                    item.get("idempotency_key") or f"yt:{comment_id}"
-                ).strip()
+                idem_key = str(item.get("idempotency_key") or (f"yt:{comment_id}" if comment_id else "")).strip()
+                if not idem_key:
+                    results.append({"code": "MISSING_IDEMPOTENCY_KEY", "message": "Each comment needs an idempotency key or comment_id.", "http_status": 422})
+                    errors += 1
+                    continue
                 status, res_payload, is_dup = STORE.submit_comment(
                     idempotency_key=idem_key,
                     body=str(item.get("body", "")),
@@ -154,26 +194,22 @@ class SafeSpaceRequestHandler(BaseHTTPRequestHandler):
                     time_label=str(item.get("time", "Recently")),
                     external_comment_id=comment_id or None,
                 )
-                results.append(res_payload)
-                if is_dup:
+                results.append({**res_payload, "http_status": status})
+                if status >= 400:
+                    errors += 1
+                elif is_dup:
                     duplicates += 1
                 else:
-                    c_status = res_payload.get("content_status")
-                    if c_status == "PUBLISHED":
-                        published += 1
-                    elif c_status == "HELD":
-                        held += 1
-                    else:
-                        pending += 1
+                    queued += 1
 
             self._send_json(
-                200,
+                207 if errors else 200,
                 {
-                    "processed": len(results),
-                    "published": published,
-                    "held": held,
-                    "pending": pending,
+                    "processed": queued + duplicates,
+                    "accepted": queued + duplicates,
+                    "queued": queued,
                     "duplicates": duplicates,
+                    "error_count": errors,
                     "items": results,
                 },
             )
@@ -195,7 +231,17 @@ class SafeSpaceRequestHandler(BaseHTTPRequestHandler):
 
 
 def run_server(host: str = "127.0.0.1", port: int = 8000) -> None:
+    if host.lower() != "localhost":
+        try:
+            is_loopback = ipaddress.ip_address(host).is_loopback
+        except ValueError:
+            is_loopback = False
+        if not is_loopback:
+            raise ValueError("SafeSpace prototype API must bind to localhost until authentication is enabled.")
     server = ThreadingHTTPServer((host, port), SafeSpaceRequestHandler)
+    WORKER_STOP.clear()
+    worker = threading.Thread(target=_analysis_worker, name="safespace-analysis-worker", daemon=True)
+    worker.start()
     print(f"SafeSpace Backend listening on http://{host}:{port} (analyzer={STORE.analyzer.mode})")
     try:
         server.serve_forever()
@@ -203,6 +249,9 @@ def run_server(host: str = "127.0.0.1", port: int = 8000) -> None:
         pass
     finally:
         server.server_close()
+        WORKER_STOP.set()
+        STORE.work_available.set()
+        worker.join(timeout=3)
 
 
 if __name__ == "__main__":

@@ -122,6 +122,8 @@ h1, h2, h3, p { margin-top: 0; }
 .search-box input { width: 100%; min-width: 0; color: #e5ebf3; background: transparent; border: 0; outline: 0; font-size: 10px; }
 .search-box input::placeholder { color: #647184; }
 .search-box kbd { padding: 2px 4px; color: #7a8798; border: 1px solid #333d4c; border-radius: 4px; font: 9px 'DM Sans', sans-serif; white-space: nowrap; }
+.queue-sort { display: flex; align-items: center; justify-content: flex-end; gap: 7px; margin-top: 8px; color: #7c899a; font-size: 9px; }
+.queue-sort select { padding: 5px 7px; color: #d6dfe9; background: #141a24; border: 1px solid #2c3644; border-radius: 6px; font: inherit; }
 .filter-tabs { display: flex; align-items: center; gap: 14px; margin-top: 13px; overflow: auto; scrollbar-width: none; border-bottom: 1px solid #252e3b; }
 .filter-tabs::-webkit-scrollbar { display: none; }
 .filter-tabs button { position: relative; display: flex; align-items: center; gap: 5px; flex: 0 0 auto; padding: 0 0 9px; color: #7c899a; background: none; border: 0; font-size: 9px; white-space: nowrap; }

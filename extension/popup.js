@@ -43,9 +43,9 @@ function updateScanStateUI(isScanning) {
 function renderStats(stats) {
   if (!stats) return;
   statSent.textContent = String(stats.totalSent || 0);
-  statPublished.textContent = String(stats.publishedCount || 0);
-  statHeld.textContent = String(stats.heldCount || 0);
-  statPending.textContent = String((stats.pendingCount || 0) + (stats.duplicateCount || 0));
+  statPublished.textContent = String(stats.queuedCount || 0);
+  statHeld.textContent = String(stats.duplicateCount || 0);
+  statPending.textContent = String(stats.errorCount || 0);
 }
 
 async function checkBackendHealth() {
@@ -74,6 +74,22 @@ async function ensureContentScriptAndQuery(tabId) {
       files: ["content.js"]
     });
     return await chrome.tabs.sendMessage(tabId, { type: "SAFESPACE_GET_PAGE_INFO" });
+  }
+}
+
+async function settleScannedComments(comments, ingestResult = {}) {
+  if (!activeTabId) return;
+  try {
+    await chrome.tabs.sendMessage(activeTabId, {
+      type: "SAFESPACE_SETTLE_COMMENTS",
+      commentIds: comments.map((comment) => comment.comment_id),
+      acceptedCommentIds: ingestResult.acceptedCommentIds || [],
+      rejectedCommentIds: ingestResult.rejectedCommentIds || [],
+      retryableCommentIds: ingestResult.retryableCommentIds || [],
+      retryAll: ingestResult.retryAll === true || ingestResult.ok === false
+    });
+  } catch {
+    // The tab may have navigated while this batch was being sent.
   }
 }
 
@@ -151,18 +167,30 @@ async function runScan(rescanAll = false) {
 
     showBanner(`Đã thu thập ${comments.length} bình luận, đang gửi về SafeSpace...`, "info");
 
-    const ingestResult = await chrome.runtime.sendMessage({
-      type: "SAFESPACE_INGEST_BATCH",
-      videoId: scanResponse.videoId,
-      videoTitle: scanResponse.videoTitle,
-      comments
-    });
+    let ingestResult;
+    try {
+      ingestResult = await chrome.runtime.sendMessage({
+        type: "SAFESPACE_INGEST_BATCH",
+        videoId: scanResponse.videoId,
+        videoTitle: scanResponse.videoTitle,
+        comments
+      });
+    } catch (error) {
+      await settleScannedComments(comments, { retryAll: true });
+      throw error;
+    }
+    await settleScannedComments(comments, ingestResult || {});
 
     if (ingestResult && ingestResult.ok) {
       renderStats(ingestResult.stats);
+      const detail = [
+        ingestResult.queued ? `${ingestResult.queued} đang chờ model` : "",
+        ingestResult.duplicates ? `${ingestResult.duplicates} bình luận trùng` : "",
+        ingestResult.errors ? `${ingestResult.errors} lỗi cần gửi lại` : ""
+      ].filter(Boolean).join(", ");
       showBanner(
-        `Đã quét & xử lý ${ingestResult.sent} cmt (${ingestResult.held} gắn cờ vào Queue, ${ingestResult.published} an toàn).`,
-        "success"
+        `Backend đã nhận ${ingestResult.sent} bình luận.${detail ? ` ${detail}.` : ""}`,
+        ingestResult.errors ? "error" : "success"
       );
     } else {
       showBanner(
