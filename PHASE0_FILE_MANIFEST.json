@@ -1,7 +1,7 @@
 {
   "package": "SafeSpace Phase 0.2 — DistilBERT model bundle draft",
   "status": "VERIFIED_DRAFT_NOT_APPROVED",
-  "file_count": 55,
+  "file_count": 67,
   "notes": "Manifest excludes itself; sizes and SHA-256 values are computed from staged Git blob bytes. Model weights, tokenizer payloads, datasets, prediction rows, and credentials stay outside Git.",
   "files": [
     {
@@ -21,8 +21,8 @@
     },
     {
       "path": "README.md",
-      "size": 5017,
-      "sha256": "4e9880c4af875960d717fbe4dc52d5644249b5b01aa3f20e349e47f51eb6093e"
+      "size": 5131,
+      "sha256": "c9108f3b54d7d8f307c7b9fa00331236c77fe95a23c84aa0479f354e6abefb13"
     },
     {
       "path": "backend/.gitkeep",
@@ -30,9 +30,34 @@
       "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
     },
     {
+      "path": "backend/README.md",
+      "size": 2374,
+      "sha256": "53e5615b3869f0378d9faa2abcd948978c35b62eac3edde6e1c1d37762fd6ec9"
+    },
+    {
       "path": "backend/app/.gitkeep",
       "size": 0,
       "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "backend/app/__init__.py",
+      "size": 46,
+      "sha256": "7f726be72dc0c098a3ce943a5fedb09aded354ff7d681dd6b52c8974d8503e5c"
+    },
+    {
+      "path": "backend/app/scoring.py",
+      "size": 11103,
+      "sha256": "aba8da9cfae894a5859b1bf2238518948e051695db993570453c19a2ae5c4cef"
+    },
+    {
+      "path": "backend/app/server.py",
+      "size": 9888,
+      "sha256": "a4d8ea44fe99113b0bbbbcccb1ad2cfc8fbf43ab5649ee212ddac4a60bc25b46"
+    },
+    {
+      "path": "backend/app/storage.py",
+      "size": 23760,
+      "sha256": "318294af97885cd54b25d7aa45b1d668f504e83db87254dcc44941f22f257264"
     },
     {
       "path": "config/routing_policy_v1.candidate.yaml",
@@ -115,14 +140,49 @@
       "sha256": "a2603b295207932feaad9c11fe654a270780dc097a49acd2636e962f6d4123b8"
     },
     {
+      "path": "extension/README.md",
+      "size": 1466,
+      "sha256": "b6e17de14b1e0e203391df96003fc72e51ac8c093c9c9f3386d59731b96163a1"
+    },
+    {
+      "path": "extension/background.js",
+      "size": 6026,
+      "sha256": "927fe703dc662828b4274df1e4ba94bc09d24b371bf257fb48a2eb996541035b"
+    },
+    {
+      "path": "extension/content.js",
+      "size": 11261,
+      "sha256": "9716d4f30fc600102af196d38c57c7e7b13908be9825f89ab477dbc2c1f693d0"
+    },
+    {
+      "path": "extension/manifest.json",
+      "size": 768,
+      "sha256": "3f547a62d7205c875244b2aed874c80b9a57713ec6b5375a51a577e8f124dc9d"
+    },
+    {
+      "path": "extension/popup.css",
+      "size": 6243,
+      "sha256": "7671f2a5a93fd8142e54f93565258279afb931c9599b40e4f866d34f7b02506b"
+    },
+    {
+      "path": "extension/popup.html",
+      "size": 3365,
+      "sha256": "577afbd01e8fd8274d134546350569eb34c50ab6e69bf3ba1354446f7d905c5a"
+    },
+    {
+      "path": "extension/popup.js",
+      "size": 9175,
+      "sha256": "c12283124529063ad8dc14f750cecb8ba262219159305bf80a634f09f67e45f1"
+    },
+    {
       "path": "frontend/.gitkeep",
       "size": 0,
       "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
     },
     {
       "path": "frontend/README.md",
-      "size": 942,
-      "sha256": "ebd9dddd1f07635d0aa4742f80dfe1331f95b19d478f533608553aa0255659a9"
+      "size": 1736,
+      "sha256": "73806925cc9c631bb1b6cc81f400c1879f0540ce7581a42c62231d546bb7cb3f"
     },
     {
       "path": "frontend/index.html",
@@ -141,8 +201,8 @@
     },
     {
       "path": "frontend/src/App.tsx",
-      "size": 26972,
-      "sha256": "c79e503889a121c696e40947f126572c25e529cddf714c86cbb8c51d5169d771"
+      "size": 34318,
+      "sha256": "eb999757d96bb719aaed4bea571ad2b11237d5eb7723a3ccaaa55944793e20aa"
     },
     {
       "path": "frontend/src/main.tsx",
@@ -151,8 +211,8 @@
     },
     {
       "path": "frontend/src/styles.css",
-      "size": 33072,
-      "sha256": "5e023759cc2729bceb61bc9f72fa2cc70c8ad36a979081a64086d55ee2845881"
+      "size": 33350,
+      "sha256": "1f125bc0242853feefe0676dd937000d9bb34c7922b48a8b77e4a613f7a2c9b6"
     },
     {
       "path": "frontend/src/vite-env.d.ts",
