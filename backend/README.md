@@ -25,3 +25,25 @@ Danh sách moderator hỗ trợ `GET /api/moderation/queue?order=priority|oldest
 ## Phạm vi an toàn
 
 Đây là prototype cục bộ: chưa có xác thực tài khoản moderator và chưa dành cho mạng nội bộ hoặc Internet. Server từ chối bind vào địa chỉ không phải loopback. Nếu chưa có model bundle được duyệt, backend dùng heuristic dự phòng; kết quả đó không phải kiểm duyệt production.
+
+## Dùng Detoxify Original để thử cục bộ
+
+Bundle Detoxify Original được giữ ngoài Git. Giải nén file ZIP vào một thư mục ngoài repository, rồi mở PowerShell ở thư mục gốc của repository và chạy lần đầu:
+
+```powershell
+$venv = Join-Path $env:LOCALAPPDATA 'SafeSpace\safespace-ml-venv'
+py -3.11 -m venv $venv
+& "$venv\Scripts\python.exe" -m pip install -r requirements-ml-service.txt
+```
+
+Mỗi lần chạy backend với model, đặt `DETOXIFY_MODEL_DIR` trỏ tới thư mục `detoxify_original_bundle` đã giải nén. Thay đường dẫn ví dụ dưới đây bằng vị trí thực tế trên máy:
+
+```powershell
+$venv = Join-Path $env:LOCALAPPDATA 'SafeSpace\safespace-ml-venv'
+$env:DETOXIFY_MODEL_DIR = 'D:\path\to\detoxify_original_bundle'
+& "$venv\Scripts\python.exe" -m backend.app.server
+```
+
+Khi model được nạp, `/health` báo `analyzer_mode: detoxify_original_candidate`; nếu không đặt biến này, backend dùng heuristic dự phòng. Backend kiểm tra checksum checkpoint, nạp trọng số an toàn, và vẫn giới hạn batch 16 / tối đa 256 token.
+
+Model này chỉ là candidate để thử local, chưa phải release production được SafeSpace phê duyệt. Nó dùng nhãn và ngưỡng routing hiện tại; bình luận đã được phân tích trước đó không tự chạy lại khi đổi model.
