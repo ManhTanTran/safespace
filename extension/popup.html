@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>SafeSpace Comment Collector</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <div class="popup-shell">
+      <header class="header">
+        <div class="brand">
+          <div class="brand-badge">SS</div>
+          <div>
+            <h1>safe<span>space</span></h1>
+            <p>YOUTUBE COMMENT COLLECTOR</p>
+          </div>
+        </div>
+        <span id="backend-pill" class="status-pill checking">Checking API...</span>
+      </header>
+
+      <section class="card video-card">
+        <div class="card-top-row">
+          <span class="card-label">VIDEO ĐANG MỞ</span>
+          <span id="scan-state-badge" class="scan-badge stopped">Đã tắt quét</span>
+        </div>
+        <div id="video-title" class="video-title">Đang kiểm tra tab hiện tại...</div>
+        <div class="video-meta">
+          <span id="video-id">ID: —</span>
+          <span id="dom-count">Trên trang: 0 cmt</span>
+        </div>
+      </section>
+
+      <section class="controls">
+        <div class="action-buttons">
+          <button id="scan-btn" class="btn-primary" disabled>
+            Bật quét bình luận
+          </button>
+          <button id="stop-btn" class="btn-stop" disabled>
+            Tắt / Dừng quét
+          </button>
+        </div>
+
+        <div class="secondary-row">
+          <span class="scan-hint">Khi bật, tự động quét thêm khi cuộn trang</span>
+          <button id="rescan-btn" class="btn-ghost" title="Quét lại toàn bộ bình luận đang hiển thị" disabled>
+            Quét lại từ đầu
+          </button>
+        </div>
+      </section>
+
+      <div id="status-banner" class="status-banner hidden" role="status"></div>
+
+      <section class="stats-grid" aria-label="Thống kê phiên quét">
+        <div class="stat-box">
+          <span class="stat-value" id="stat-sent">0</span>
+          <span class="stat-label">Đã nhận ở Backend</span>
+        </div>
+        <div class="stat-box published">
+          <span class="stat-value" id="stat-published">0</span>
+          <span class="stat-label">Đã xếp hàng model</span>
+        </div>
+        <div class="stat-box held">
+          <span class="stat-value" id="stat-held">0</span>
+          <span class="stat-label">Bình luận trùng</span>
+        </div>
+        <div class="stat-box pending">
+          <span class="stat-value" id="stat-pending">0</span>
+          <span class="stat-label">Lỗi khi gửi</span>
+        </div>
+      </section>
+
+      <section class="card config-card">
+        <div class="config-header">
+          <label for="backend-url">SafeSpace Backend URL</label>
+          <button id="reset-stats-btn" class="link-btn">Xóa bộ đếm</button>
+        </div>
+        <div class="input-row">
+          <input id="backend-url" type="text" value="http://127.0.0.1:8000" />
+          <button id="save-url-btn" class="btn-small">Lưu</button>
+        </div>
+      </section>
+
+      <footer class="footer">
+        <button id="open-dashboard-btn" class="btn-dashboard">
+          Mở Moderator Dashboard (127.0.0.1:5173) ↗
+        </button>
+      </footer>
+    </div>
+    <script src="popup.js"></script>
+  </body>
+</html>

@@ -1,0 +1,35 @@
+{
+  "manifest_version": 3,
+  "name": "SafeSpace — YouTube Comment Collector",
+  "version": "0.1.0",
+  "description": "Collect comments from the active YouTube video on demand and send them to SafeSpace for ML moderation.",
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "storage"
+  ],
+  "host_permissions": [
+    "https://www.youtube.com/*",
+    "http://127.0.0.1:8000/*",
+    "http://localhost:8000/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "SafeSpace Comment Collector",
+    "default_popup": "popup.html"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://www.youtube.com/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
+}
+

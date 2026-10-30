@@ -1,0 +1,2 @@
+"""SafeSpace Backend application package."""
+
