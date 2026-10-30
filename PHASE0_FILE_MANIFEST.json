@@ -211,8 +211,8 @@
     },
     {
       "path": "frontend/src/styles.css",
-      "size": 33826,
-      "sha256": "08a855fc5750c3b0be7aadd202650acea494ec155fe409f6d7e37c88c41475da"
+      "size": 40285,
+      "sha256": "afeed3ad210b1f9237f339cf955a7c0a8d2390c81c1abca9cf88d8fd2d9e1b59"
     },
     {
       "path": "frontend/src/vite-env.d.ts",

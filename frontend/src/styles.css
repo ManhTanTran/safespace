@@ -389,3 +389,124 @@ blockquote { margin: 10px 0 9px; padding: 11px 12px; color: #d1dae5; background:
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
 }
+
+/* Thang chữ dễ đọc hơn cho khu vực kiểm duyệt và Embed Lab. */
+.eyebrow { font-size: 10px; }
+.page-heading h1 { font-size: 29px; }
+.page-heading p { color: #a5b0bf; font-size: 14px; }
+.button-secondary, .button-outline, .button-danger { min-height: 40px; padding: 0 13px; font-size: 12px; }
+.page-heading-actions { gap: 9px; }
+.prototype-notice strong { font-size: 12px; }
+.prototype-notice span { color: #c0b294; font-size: 11px; }
+.inactive-pill { font-size: 11px; }
+.metric-card { min-height: 112px; padding: 15px 16px; }
+.metric-label { font-size: 12px; }
+.metric-detail { color: #9aa7b7; font-size: 11px; }
+.panel-heading { padding: 18px 18px 15px; }
+.panel-heading h2, .notes-heading h2 { font-size: 16px; }
+.panel-heading p { color: #a2afbe; font-size: 12px; }
+.count-bubble, .discussion-count { min-width: 21px; height: 21px; font-size: 11px; }
+.queue-controls { padding: 0 15px; }
+.search-box { height: 42px; padding: 0 11px; }
+.search-box input { font-size: 14px; }
+.search-box input::placeholder { color: #8997a8; }
+.search-box kbd { color: #a1adbc; font-size: 10px; }
+.queue-sort { margin-top: 10px; color: #a6b2c0; font-size: 12px; }
+.queue-sort select { padding: 7px 9px; }
+.filter-tabs { gap: 16px; margin-top: 14px; }
+.filter-tabs button { min-height: 40px; padding: 8px 0 11px; color: #a0adbd; font-size: 12px; }
+.filter-tabs button span { min-width: 20px; height: 20px; font-size: 11px; }
+.case-row { gap: 12px; padding: 16px; }
+.case-avatar { width: 38px; height: 38px; flex-basis: 38px; font-size: 12px; }
+.case-meta strong { font-size: 14px; }
+.case-meta > span { color: #a2afbe; font-size: 11px; }
+.case-source { margin-top: 6px; color: #abb8c7; font-size: 12px; }
+.case-main > p { margin: 10px 0; color: #c0cad6; font-size: 14px; line-height: 1.55; -webkit-line-clamp: 3; }
+.priority-tag { gap: 5px; padding: 4px 7px; color: #b7c2cf; font-size: 11px; }
+.case-id { color: #a1afbf; font-size: 11px; }
+.empty-state { color: #a2afbe; }
+.empty-state strong { font-size: 14px; }
+.empty-state span { font-size: 12px; }
+.queue-footer { padding: 12px 15px; color: #a0adbc; font-size: 11px; }
+.queue-footer button { color: #bdc8d5; font-size: 11px; }
+.detail-panel { padding: 18px; }
+.case-id-large { color: #a7b4c3; font-size: 12px; }
+.review-state { color: #c0cad5; font-size: 12px; }
+.detail-author { gap: 12px; padding: 17px 0; }
+.author-avatar { width: 40px; height: 40px; flex-basis: 40px; font-size: 12px; }
+.detail-author strong { font-size: 14px; }
+.detail-author span { color: #a8b5c3; font-size: 12px; }
+.button-quiet { min-height: 36px; padding: 7px 10px; font-size: 12px; }
+.source-card { gap: 11px; padding: 12px; }
+.source-icon { width: 32px; height: 32px; flex-basis: 32px; }
+.source-card small { color: #a3b0bf; font-size: 10px; }
+.source-card strong { font-size: 13px; }
+.content-section, .signals-section { padding-bottom: 17px; }
+.section-heading h3, .decision-header h3 { font-size: 15px; }
+.section-heading span:not(.synthetic-tag) { color: #a1afbf; font-size: 12px; }
+blockquote { padding: 13px 14px; color: #e0e6ee; font-size: 15px; line-height: 1.55; }
+.context-note { gap: 10px; padding: 12px; }
+.context-icon { width: 28px; height: 28px; flex-basis: 28px; }
+.context-note p { color: #b5c0cd; font-size: 12px; line-height: 1.5; }
+.context-note strong { color: #e0e7ef; font-size: 13px; }
+.synthetic-tag { gap: 6px; padding: 5px 8px; font-size: 10px; }
+.signal-list { gap: 12px; }
+.signal-row { grid-template-columns: 100px minmax(30px, 1fr) 36px; gap: 10px; }
+.signal-row > span { color: #c0cad5; font-size: 12px; }
+.signal-track { height: 6px; }
+.signal-row > strong { color: #e0e6ee; font-size: 12px; }
+.signal-footnote { color: #c6b482; font-size: 11px; }
+.decision-box { position: sticky; bottom: 12px; z-index: 3; padding: 16px; box-shadow: 0 -5px 20px #080b1280; }
+.decision-header span { color: #b0c0b8; font-size: 12px; }
+.reason-label { margin: 13px 0 7px; color: #d1dbd4; font-size: 12px; }
+.reason-label span { color: #ccb98f; }
+.decision-box select { height: 40px; padding: 0 10px; font-size: 13px; }
+.decision-actions { gap: 8px; margin-top: 11px; }
+.decision-actions button { min-height: 40px; padding: 0 10px; font-size: 12px; }
+.local-only { gap: 7px; margin-top: 11px; color: #adbbb1; font-size: 11px; }
+.decision-done { gap: 10px; font-size: 12px; }
+.decision-done > span { color: #d2ddd6; }
+.decision-done button { color: #c2d5c9; font-size: 11px; }
+.page-footer { color: #9aa7b7; font-size: 11px; }
+.sandbox-tag { padding: 8px 11px; font-size: 11px; }
+.embed-intro { gap: 13px; padding: 14px 16px; }
+.embed-intro strong { font-size: 14px; }
+.embed-intro p { color: #afc0bd; font-size: 12px; }
+.external-service { padding: 6px 8px; font-size: 10px; }
+.field-label { margin-bottom: 7px; font-size: 12px; }
+.video-id-row input { height: 40px; font-size: 13px; }
+.player-note { color: #aab7c5; font-size: 11px; }
+.thread-context { gap: 10px; padding: 10px; }
+.thread-context small { color: #9aa8b8; font-size: 10px; }
+.thread-context strong { font-size: 12px; }
+.thread-status { font-size: 9px; }
+.comment-form textarea { min-height: 70px; font-size: 13px; }
+.form-bottom span { color: #9daaba; font-size: 10px; }
+.form-bottom button { min-height: 32px; font-size: 11px; }
+.comment-author { font-size: 12px; }
+.comment-author time { color: #9aa7b7; font-size: 10px; }
+.thread-comment p { color: #c0cad6; font-size: 12px; }
+.comment-actions button { color: #a4b0be; font-size: 10px; }
+.thread-disclaimer { color: #a6b8ac; font-size: 10px; }
+.notes-heading p, .integration-columns p { color: #a6b2c1; font-size: 12px; }
+.integration-columns h3 { font-size: 13px; }
+.integration-columns a { font-size: 11px; }
+.snippet-title > span { font-size: 10px; }
+.snippet-title button { font-size: 10px; }
+.snippet-box pre { font-size: 11px; }
+.snippet-warning, .integration-footer > div { font-size: 10px; }
+.integration-footer > a { font-size: 10px; }
+
+@media (max-width: 720px) {
+  .page-heading { align-items: flex-start; flex-direction: column; gap: 12px; }
+  .page-heading-actions { justify-content: flex-start; }
+  .decision-box { position: static; }
+  .workbench { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 420px) {
+  .page-heading-actions { width: 100%; }
+  .page-heading-actions > button { flex: 1 1 auto; font-size: 11px; }
+  .filter-tabs { gap: 10px; }
+  .filter-tabs button { font-size: 11px; }
+  .signal-row { grid-template-columns: 88px minmax(24px, 1fr) 34px; }
+}
