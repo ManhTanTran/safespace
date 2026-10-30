@@ -499,14 +499,18 @@ blockquote { padding: 13px 14px; color: #e0e6ee; font-size: 15px; line-height: 1
 
 @media (max-width: 720px) {
   .page-heading { align-items: flex-start; flex-direction: column; gap: 12px; }
+  .page-heading h1 { font-size: 25px; }
+  .page-heading p { font-size: 13px; }
   .page-heading-actions { justify-content: flex-start; }
   .decision-box { position: static; }
   .workbench { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 420px) {
+  .page-heading h1 { font-size: 22px; }
   .page-heading-actions { width: 100%; }
   .page-heading-actions > button { flex: 1 1 auto; font-size: 11px; }
   .filter-tabs { gap: 10px; }
   .filter-tabs button { font-size: 11px; }
+  .case-main > p { font-size: 13px; }
   .signal-row { grid-template-columns: 88px minmax(24px, 1fr) 34px; }
 }
