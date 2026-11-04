@@ -21,8 +21,8 @@
     },
     {
       "path": "README.md",
-      "size": 5260,
-      "sha256": "260ebe6838f4b4542fa4b405766ead6df01478ef1d379724817d88fbb9d713d5"
+      "size": 6169,
+      "sha256": "f85014a1ad5472e80d5af102bafdac85c63f00ef82d93f65bf886e68a690b0c6"
     },
     {
       "path": "backend/.gitkeep",
@@ -31,8 +31,8 @@
     },
     {
       "path": "backend/README.md",
-      "size": 6028,
-      "sha256": "1eafabff7db3347faf8769e8292975b3a36948759d2a001ee35b2fa2b8ded440"
+      "size": 6326,
+      "sha256": "4a456b14515ed46ff46dfe66a918542f9daf28c338144cb0cec81d0f8aebc32d"
     },
     {
       "path": "backend/app/.gitkeep",
@@ -196,8 +196,8 @@
     },
     {
       "path": "frontend/README.md",
-      "size": 1736,
-      "sha256": "73806925cc9c631bb1b6cc81f400c1879f0540ce7581a42c62231d546bb7cb3f"
+      "size": 2328,
+      "sha256": "15cb24348bcc9dbd24106f018b9ac886d89a37ef77ee9e300d0b7327825cf59a"
     },
     {
       "path": "frontend/index.html",
@@ -216,8 +216,8 @@
     },
     {
       "path": "frontend/src/App.tsx",
-      "size": 54645,
-      "sha256": "e274f824c1839bd05fc3dd7e62568414b1018cf6b7e16ad482ff34119f645e3f"
+      "size": 36836,
+      "sha256": "c76bacef38e35a226ac23ea297c288f07c6c36f23013f961d14e56a162eae518"
     },
     {
       "path": "frontend/src/main.tsx",

@@ -1,17 +1,32 @@
-# SafeSpace moderator dashboard
+# SafeSpace dashboard
 
-This folder contains the React/TypeScript moderator dashboard and Embed Lab. When the local backend is running, the dashboard polls its moderation queue, analysis backlog, and published comment feed.
+This folder contains the main React/TypeScript moderation dashboard and Embed Lab. The dashboard is served at `/`; it does not include the separate Model Benchmark workspace.
 
-## Run locally
+## Run locally on Windows
+
+From the repository root, start the backend in one PowerShell window:
 
 ```powershell
-npm install
+py -3.11 -m backend.app.server
+```
+
+In a second PowerShell window, start the frontend:
+
+```powershell
+cd frontend
+npm ci
 npm run dev
 ```
 
-Start the local backend from the repository root with `py -3.11 -m backend.app.server`. Load the `extension/` folder as an unpacked Chrome or Edge extension to collect YouTube comments.
+Open `http://127.0.0.1:5173/`. If the backend is stopped, the page still shows sample cases; live comments and saved moderation decisions require the local backend at `http://127.0.0.1:8000`.
 
-Create a production bundle with `npm run build`.
+To collect YouTube comments, load the repository's `extension/` directory as an unpacked Chrome or Edge extension. See [`../backend/README.md`](../backend/README.md) for the local processing flow and [`../docs/FRONTEND_DASHBOARD_REFERENCE.md`](../docs/FRONTEND_DASHBOARD_REFERENCE.md) for the YouTube integration boundary.
+
+## Build
+
+```powershell
+npm run build
+```
 
 ## Scope and limitations
 
@@ -22,5 +37,4 @@ Create a production bundle with `npm run build`.
 - The `.example` widget URL in Embed Lab is reserved placeholder text; there is no deployable widget yet.
 - The local backend saves comments before analysis. Its worker pulls up to 100 queued comments at a time and calls the model in batches of up to 16, as required by the ML inference contract.
 - The model release remains inactive (`activation_allowed: false`) unless a separately approved local bundle is configured. The fallback analyzer is only a prototype and must not be treated as production moderation.
-
-See [`docs/FRONTEND_DASHBOARD_REFERENCE.md`](../docs/FRONTEND_DASHBOARD_REFERENCE.md) for open-source references and the YouTube integration boundary.
+- The Model Benchmark is a separate tool and is not linked from the main dashboard. Its frontend is maintained on the [`feat/model-test-workbench` branch](https://github.com/ManhTanTran/safespace/tree/feat/model-test-workbench) until its separate change is merged.
