@@ -2,12 +2,16 @@
 
 This folder contains the React/TypeScript moderator dashboard and Embed Lab. When the local backend is running, the dashboard polls its moderation queue, analysis backlog, and published comment feed.
 
+The model evaluation workspace is a separate frontend entry point at `/model-test.html`. It is not linked from the user workspace navigation and builds as its own page. This is UI separation; access control still needs to be enforced by the deployment/backend before exposing the benchmark outside a trusted environment.
+
 ## Run locally
 
 ```powershell
 npm install
 npm run dev
 ```
+
+Open the user workspace at `http://127.0.0.1:5173/` or the isolated model evaluation page at `http://127.0.0.1:5173/model-test.html`.
 
 Start the local backend from the repository root with `py -3.11 -m backend.app.server`. Load the `extension/` folder as an unpacked Chrome or Edge extension to collect YouTube comments.
 
