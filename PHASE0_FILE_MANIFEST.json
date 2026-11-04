@@ -1,13 +1,13 @@
 {
   "package": "SafeSpace Phase 0.2 — DistilBERT model bundle draft",
   "status": "VERIFIED_DRAFT_NOT_APPROVED",
-  "file_count": 67,
+  "file_count": 70,
   "notes": "Manifest excludes itself; sizes and SHA-256 values are computed from staged Git blob bytes. Model weights, tokenizer payloads, datasets, prediction rows, and credentials stay outside Git.",
   "files": [
     {
       "path": ".env.example",
-      "size": 297,
-      "sha256": "ae8f1d86f20defc724f497bccd3f49854d7b9538ad61777e14706e97c85e40e2"
+      "size": 696,
+      "sha256": "66d23fc74d91d4ecdc03a52e1ae1eb30149d1cd7254748e5e4c3b14dfce76bd1"
     },
     {
       "path": ".github/workflows/contracts.yml",
@@ -21,8 +21,8 @@
     },
     {
       "path": "README.md",
-      "size": 5131,
-      "sha256": "c9108f3b54d7d8f307c7b9fa00331236c77fe95a23c84aa0479f354e6abefb13"
+      "size": 5260,
+      "sha256": "260ebe6838f4b4542fa4b405766ead6df01478ef1d379724817d88fbb9d713d5"
     },
     {
       "path": "backend/.gitkeep",
@@ -31,8 +31,8 @@
     },
     {
       "path": "backend/README.md",
-      "size": 4370,
-      "sha256": "b86aaa4b54a8ec87a8049ef0d82a36c81f626fa242ffce5bcdcef6545aafaa12"
+      "size": 6028,
+      "sha256": "1eafabff7db3347faf8769e8292975b3a36948759d2a001ee35b2fa2b8ded440"
     },
     {
       "path": "backend/app/.gitkeep",
@@ -45,14 +45,29 @@
       "sha256": "7f726be72dc0c098a3ce943a5fedb09aded354ff7d681dd6b52c8974d8503e5c"
     },
     {
+      "path": "backend/app/local_env.py",
+      "size": 1121,
+      "sha256": "a90166b0ad7aa462a7204c5ab0fe711691f6033b46ccbdc4dfeecfb7dd09d1d4"
+    },
+    {
+      "path": "backend/app/model_tests.py",
+      "size": 17441,
+      "sha256": "04d9d505c2486a7a9b2bc9fc13a8d7ce4fdffc0121a1eb7c04262aa5092c6145"
+    },
+    {
+      "path": "backend/app/openrouter_client.py",
+      "size": 7285,
+      "sha256": "9c11e1845ce8f44b2e4128764eb5cf7a0f03ad5ce1909aa4ebb83f37c4bbdd5f"
+    },
+    {
       "path": "backend/app/scoring.py",
       "size": 20849,
       "sha256": "6acb10ca8554c2a57a1cc023c5352118ad4eb1079dd2554a3ef6da72bd69e2db"
     },
     {
       "path": "backend/app/server.py",
-      "size": 11268,
-      "sha256": "fd3f6fde7868402a0a50749dc307d1d0abbb508c3c3ea8b9fc83e90a6e4db568"
+      "size": 12296,
+      "sha256": "191fec62d1f9efc7101ff5e149d5b6a13b75adc44a96118d12f3a1733f7f6266"
     },
     {
       "path": "backend/app/storage.py",
@@ -201,8 +216,8 @@
     },
     {
       "path": "frontend/src/App.tsx",
-      "size": 36836,
-      "sha256": "c76bacef38e35a226ac23ea297c288f07c6c36f23013f961d14e56a162eae518"
+      "size": 54645,
+      "sha256": "e274f824c1839bd05fc3dd7e62568414b1018cf6b7e16ad482ff34119f645e3f"
     },
     {
       "path": "frontend/src/main.tsx",
@@ -211,8 +226,8 @@
     },
     {
       "path": "frontend/src/styles.css",
-      "size": 40442,
-      "sha256": "47cdf10f728360d48e47f81f34a93937a92e12f9dcd484feaa303010757617ac"
+      "size": 47805,
+      "sha256": "3216445e28daab365119c59ec368ddad7eae73eab541d3b27da5503c10725db6"
     },
     {
       "path": "frontend/src/vite-env.d.ts",
