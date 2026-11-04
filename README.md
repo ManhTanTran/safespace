@@ -24,6 +24,24 @@
 7. Chạy kiểm tra hợp đồng: `python -m pip install -r requirements-contracts.txt` và `python -m pytest -q`.
 8. Dùng repository Private `ManhTanTran/safespace`; làm việc qua feature branch và Pull Request, chỉ đẩy *mã và tài liệu*, **không đẩy weights/secrets/dữ liệu huấn luyện**.
 
+## Chạy dashboard cục bộ
+
+Dashboard chính chạy trên Windows với backend ở cổng `8000` và frontend ở cổng `5173`. Mở hai cửa sổ PowerShell tại thư mục gốc repository:
+
+```powershell
+# Cửa sổ 1: khởi động backend
+py -3.11 -m backend.app.server
+```
+
+```powershell
+# Cửa sổ 2: cài dependency frontend lần đầu và chạy dev server
+cd frontend
+npm ci
+npm run dev
+```
+
+Mở `http://127.0.0.1:5173/`. Nếu backend chưa chạy, dashboard vẫn hiển thị các case mẫu; dữ liệu YouTube trực tiếp cần backend. Cách nạp extension và luồng xử lý bình luận được mô tả trong [backend/README.md](backend/README.md) và [frontend/README.md](frontend/README.md).
+
 Trước khi commit, stage những file đã review, chạy `python scripts/update_phase0_file_manifest.py`, stage lại `PHASE0_FILE_MANIFEST.json`, rồi chạy `python scripts/verify_phase0_file_manifest.py`. Manifest được tính từ staged Git blob bytes nên không phụ thuộc CRLF/LF trong working tree; CI kiểm tra lại blobs của commit.
 
 ## Clone và chạy kiểm tra cục bộ (Windows)
@@ -55,7 +73,7 @@ tests/contracts/           # Tests thuần cấu trúc, chưa phải integration
 ## Chưa có trong Git
 
 - **Không chứa `model.safetensors` hoặc tokenizer**. Tạo bundle cục bộ từ checkpoint đã cung cấp theo hướng dẫn ML bundle để chạy smoke inference.
-- Backend hiện là prototype HTTP server + SQLite, chưa có database migrations, xác thực moderator, hoặc Docker Compose. OpenRouter chỉ được nối trong trang Model Test chạy dataset riêng; LLM chưa tham gia luồng quét và moderation comment thật.
+- Backend hiện là prototype HTTP server + SQLite, chưa có database migrations, xác thực moderator, hoặc Docker Compose. OpenRouter chỉ dùng cho benchmark dataset riêng; LLM chưa tham gia luồng quét và moderation bình luận thật. Model Benchmark có giao diện riêng trên nhánh [`feat/model-test-workbench`](https://github.com/ManhTanTran/safespace/tree/feat/model-test-workbench), không nằm trong dashboard chính.
 - Bình luận được lưu trước; worker lấy tối đa 100 bình luận chờ và phân tích theo nhóm model tối đa 16 mục. Đây là luồng thử nghiệm cục bộ, chưa có cam kết về thông lượng production.
 - Release SHA và preprocessing đã xác minh; model vẫn chưa được phép activate. Chưa quyết định policy câu chữ/clauses chính thức, traffic rate, LLM budget hoặc API public version prefix.
 - Các ngưỡng từ validation Jigsaw **không chứng minh** đạt Recall ≥85% và review ≤30% ở toàn hệ thống.
