@@ -55,7 +55,7 @@ tests/contracts/           # Tests thuần cấu trúc, chưa phải integration
 ## Chưa có trong Git
 
 - **Không chứa `model.safetensors` hoặc tokenizer**. Tạo bundle cục bộ từ checkpoint đã cung cấp theo hướng dẫn ML bundle để chạy smoke inference.
-- Backend hiện là prototype HTTP server + SQLite, chưa có database migrations, xác thực moderator, LLM provider hoặc Docker Compose.
+- Backend hiện là prototype HTTP server + SQLite, chưa có database migrations, xác thực moderator, hoặc Docker Compose. OpenRouter chỉ được nối trong trang Model Test chạy dataset riêng; LLM chưa tham gia luồng quét và moderation comment thật.
 - Bình luận được lưu trước; worker lấy tối đa 100 bình luận chờ và phân tích theo nhóm model tối đa 16 mục. Đây là luồng thử nghiệm cục bộ, chưa có cam kết về thông lượng production.
 - Release SHA và preprocessing đã xác minh; model vẫn chưa được phép activate. Chưa quyết định policy câu chữ/clauses chính thức, traffic rate, LLM budget hoặc API public version prefix.
 - Các ngưỡng từ validation Jigsaw **không chứng minh** đạt Recall ≥85% và review ≤30% ở toàn hệ thống.

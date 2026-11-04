@@ -11,10 +11,18 @@ import threading
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
+from .local_env import load_local_env
+
+
+load_local_env()
+
 from .storage import SafeSpaceStore
+from .openrouter_client import OpenRouterClient
+from .model_tests import get_model_test, start_model_test
 
 
 STORE = SafeSpaceStore()
+OPENROUTER = OpenRouterClient()
 WORKER_STOP = threading.Event()
 
 
@@ -93,6 +101,8 @@ class SafeSpaceRequestHandler(BaseHTTPRequestHandler):
                     "service": "safespace-backend",
                     "analyzer_mode": STORE.analyzer.mode,
                     "release_id": STORE.analyzer.release_id,
+                    "llm_test_configured": OPENROUTER.configured,
+                    "llm_test_model": OPENROUTER.model,
                     "policy_id": "safespace-routing-v1-candidate",
                     **stats,
                 },
@@ -118,6 +128,15 @@ class SafeSpaceRequestHandler(BaseHTTPRequestHandler):
             video_id = query.get("video_id", [None])[0]
             items = STORE.list_comments_feed(video_id=video_id, limit=100)
             self._send_json(200, {"items": items, "total_count": STORE.count_comments()})
+            return
+
+        match_model_test = re.fullmatch(r"/api/model-tests/([a-f0-9]{32})", path)
+        if match_model_test:
+            job = get_model_test(match_model_test.group(1))
+            if job is None:
+                self._send_json(404, {"code": "MODEL_TEST_NOT_FOUND", "message": "Không tìm thấy lượt Model Test này."})
+                return
+            self._send_json(200, job)
             return
 
         self._send_json(404, {"code": "NOT_FOUND", "message": f"Unknown route: {path}"})
@@ -150,6 +169,15 @@ class SafeSpaceRequestHandler(BaseHTTPRequestHandler):
                 video_id=str(body.get("video_id", "unknown")),
                 time_label=str(body.get("time", "Recently")),
                 external_comment_id=body.get("comment_id"),
+            )
+            self._send_json(status, response_payload)
+            return
+
+        if path == "/api/model-tests":
+            status, response_payload = start_model_test(
+                body.get("samples"),
+                analyzer=STORE.analyzer,
+                openrouter=OPENROUTER,
             )
             self._send_json(status, response_payload)
             return
