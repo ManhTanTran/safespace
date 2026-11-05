@@ -98,6 +98,6 @@ Hashes only are recorded below. Run metadata, prediction CSVs, split ID hashes, 
 
 The bundle directory and verification JSON are under `D:\SafeSpace-Local-Artifacts`, outside the repository. No weights, tokenizer payload, dataset, prediction CSV, or API key is staged. The repository `.gitignore` blocks model binaries and local data artifacts.
 
-`PHASE0_FILE_MANIFEST.json` was regenerated from staged Git blob bytes for all 42 tracked files except itself. The staged manifest was checked against the Git index blobs; CI now runs `scripts/verify_phase0_file_manifest.py` against the committed `HEAD` blobs and checks exact path coverage, byte size, and SHA-256. The new tests reject both an incorrect blob hash and an incorrect size. The old mismatch came from comparing pre-Git CRLF worktree bytes with LF-normalized Git blobs; no source file was edited to preserve the stale hash.
+The generic source-file manifest gate was retired from CI because Git commit hashes and protected pull-request review already control source changes. Model-bundle integrity verification remains in place: it validates the locally supplied model artifact, tokenizer, trusted-source hashes, label order, and inference contract before a bundle can be served.
 
 Pending full Phase 0.2 completion: PR review/approval and merge after branch protection is satisfied. Prediction parity remains unverified because saved predictions have no corresponding input text. Keep the model inactive until approvals are recorded. Routing policy and thresholds remain unchanged.

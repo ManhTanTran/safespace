@@ -42,7 +42,7 @@ npm run dev
 
 Mở `http://127.0.0.1:5173/`. Nếu backend chưa chạy, dashboard vẫn hiển thị các case mẫu; dữ liệu YouTube trực tiếp cần backend. Cách nạp extension và luồng xử lý bình luận được mô tả trong [backend/README.md](backend/README.md) và [frontend/README.md](frontend/README.md).
 
-Trước khi commit, stage những file đã review, chạy `python scripts/update_phase0_file_manifest.py`, stage lại `PHASE0_FILE_MANIFEST.json`, rồi chạy `python scripts/verify_phase0_file_manifest.py`. Manifest được tính từ staged Git blob bytes nên không phụ thuộc CRLF/LF trong working tree; CI kiểm tra lại blobs của commit.
+Trước khi commit, review các file đã thay đổi, chạy test phù hợp và stage chính xác phần thay đổi dự kiến đưa vào commit. CI sẽ chạy lại test trên GitHub cho mỗi push và pull request.
 
 ## Clone và chạy kiểm tra cục bộ (Windows)
 
