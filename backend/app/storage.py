@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -11,11 +12,20 @@ import threading
 from typing import Any
 import uuid
 
+from .openrouter_client import LABEL_ORDER as LLM_LABEL_ORDER, OpenRouterClient, OpenRouterError
 from .scoring import LABEL_ORDER, MODEL_BATCH_SIZE, AnalysisOutcome, ToxicityAnalyzer
 
 
 DB_PATH = Path(__file__).resolve().parents[1] / "safespace.db"
 MAX_PENDING_ANALYSIS = 100
+MAX_LLM_CONCURRENCY = 2
+MAX_LLM_ATTEMPTS = 3
+LLM_RETRYABLE_ERRORS = {
+    "LLM_CONNECTION_ERROR",
+    "LLM_RATE_LIMIT",
+    "LLM_PROVIDER_ERROR",
+    "LLM_INVALID_RESPONSE",
+}
 
 
 def _utc_now() -> str:
@@ -32,10 +42,12 @@ def _author_initials(name: str) -> str:
 
 
 class SafeSpaceStore:
-    def __init__(self, db_path: Path = DB_PATH) -> None:
+    def __init__(self, db_path: Path = DB_PATH, openrouter: OpenRouterClient | None = None) -> None:
         self.db_path = db_path
+        self.openrouter = openrouter
         self._lock = threading.Lock()
         self.work_available = threading.Event()
+        self.llm_work_available = threading.Event()
         self.analyzer = ToxicityAnalyzer()
         self._init_db()
         self._recover_interrupted_analyses()
@@ -68,6 +80,12 @@ class SafeSpaceStore:
                     score_source TEXT NOT NULL,
                     scores_json TEXT NOT NULL,
                     flagged_labels_json TEXT NOT NULL,
+                    llm_status TEXT NOT NULL DEFAULT 'NOT_REQUESTED',
+                    llm_labels_json TEXT,
+                    llm_reason TEXT,
+                    llm_cost_usd REAL,
+                    llm_error_code TEXT,
+                    llm_attempts INTEGER NOT NULL DEFAULT 0,
                     created_at TEXT NOT NULL
                 );
 
@@ -95,6 +113,20 @@ class SafeSpaceStore:
                 );
                 """
             )
+            existing_columns = {
+                row["name"] for row in conn.execute("PRAGMA table_info(comments)").fetchall()
+            }
+            migrations = {
+                "llm_status": "TEXT NOT NULL DEFAULT 'NOT_REQUESTED'",
+                "llm_labels_json": "TEXT",
+                "llm_reason": "TEXT",
+                "llm_cost_usd": "REAL",
+                "llm_error_code": "TEXT",
+                "llm_attempts": "INTEGER NOT NULL DEFAULT 0",
+            }
+            for name, declaration in migrations.items():
+                if name not in existing_columns:
+                    conn.execute(f"ALTER TABLE comments ADD COLUMN {name} {declaration}")
 
     def _recover_interrupted_analyses(self) -> None:
         """Return jobs claimed by a previous, interrupted server process to the queue."""
@@ -102,11 +134,37 @@ class SafeSpaceStore:
             conn.execute(
                 "UPDATE comments SET analysis_status = 'PENDING' WHERE analysis_status = 'PROCESSING'"
             )
+            conn.execute(
+                """
+                UPDATE comments
+                SET llm_status = CASE WHEN llm_attempts >= ? THEN 'FAILED' ELSE 'PENDING' END,
+                    llm_error_code = CASE WHEN llm_attempts >= ? THEN 'LLM_INTERRUPTED' ELSE llm_error_code END
+                WHERE llm_status = 'PROCESSING' AND content_status = 'HELD'
+                """,
+                (MAX_LLM_ATTEMPTS, MAX_LLM_ATTEMPTS),
+            )
             pending = conn.execute(
                 "SELECT 1 FROM comments WHERE analysis_status = 'PENDING' LIMIT 1"
             ).fetchone()
+            llm_pending = conn.execute(
+                "SELECT 1 FROM comments WHERE llm_status = 'PENDING' LIMIT 1"
+            ).fetchone()
+            if self.openrouter is not None and self.openrouter.configured:
+                conn.execute(
+                    """
+                    UPDATE comments
+                    SET llm_status = 'PENDING', llm_attempts = 0, llm_error_code = NULL
+                    WHERE llm_status = 'FAILED' AND llm_error_code = 'LLM_NOT_CONFIGURED'
+                        AND content_status = 'HELD'
+                    """
+                )
+                llm_pending = conn.execute(
+                    "SELECT 1 FROM comments WHERE llm_status = 'PENDING' LIMIT 1"
+                ).fetchone()
         if pending:
             self.work_available.set()
+        if llm_pending:
+            self.llm_work_available.set()
 
     def requeue_processing_comments(self) -> None:
         """Return unfinished jobs to the durable queue after a worker error."""
@@ -169,6 +227,13 @@ class SafeSpaceStore:
                         "content_version": existing["content_version"],
                         "routing_reason": existing["routing_reason"],
                         "scores": json.loads(existing["scores_json"]),
+                        "flagged_labels": json.loads(existing["flagged_labels_json"]),
+                        "llm_status": existing["llm_status"],
+                        "llm_labels": json.loads(existing["llm_labels_json"]) if existing["llm_labels_json"] else None,
+                        "llm_reason": existing["llm_reason"],
+                        "llm_cost_usd": existing["llm_cost_usd"],
+                        "llm_error_code": existing["llm_error_code"],
+                        "llm_attempts": existing["llm_attempts"],
                         "duplicate": True,
                     },
                     True,
@@ -205,8 +270,9 @@ class SafeSpaceStore:
                     comment_id, idempotency_key, payload_hash, video_id, source,
                     author, initials, published_time, body, content_status,
                     analysis_status, content_version, routing_reason, release_id,
-                    score_source, scores_json, flagged_labels_json, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)
+                    score_source, scores_json, flagged_labels_json,
+                    llm_status, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     comment_id,
@@ -225,6 +291,7 @@ class SafeSpaceStore:
                     "queued",
                     json.dumps({label: 0.0 for label in LABEL_ORDER}),
                     json.dumps([]),
+                    "NOT_REQUESTED",
                     now,
                 ),
             )
@@ -239,6 +306,8 @@ class SafeSpaceStore:
                 "content_version": 1,
                 "routing_reason": "Waiting for model analysis",
                 "scores": {label: 0.0 for label in LABEL_ORDER},
+                "llm_status": "NOT_REQUESTED",
+                "llm_labels": None,
                 "duplicate": False,
                 "queued": True,
             },
@@ -307,6 +376,138 @@ class SafeSpaceStore:
             self.work_available.set()
         return processed
 
+    def process_pending_llm_batch(self, batch_size: int = MAX_LLM_CONCURRENCY) -> int:
+        """Check only model-held comments, with at most two provider requests in flight."""
+        limit = max(1, min(int(batch_size), MAX_LLM_CONCURRENCY))
+        if self.openrouter is None or not self.openrouter.configured:
+            with self._lock, self._connect() as conn:
+                rows = conn.execute(
+                    "SELECT comment_id FROM comments WHERE llm_status = 'PENDING' ORDER BY created_at, comment_id LIMIT ?",
+                    (limit,),
+                ).fetchall()
+                for row in rows:
+                    conn.execute(
+                        "UPDATE comments SET llm_status = 'FAILED', llm_error_code = 'LLM_NOT_CONFIGURED' WHERE comment_id = ? AND llm_status = 'PENDING'",
+                        (row["comment_id"],),
+                    )
+            return len(rows)
+
+        claimed_rows = []
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT comment_id, body, llm_attempts FROM comments
+                WHERE llm_status = 'PENDING' AND analysis_status = 'COMPLETED'
+                    AND content_status = 'HELD'
+                ORDER BY created_at, comment_id LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+            for row in rows:
+                claimed = conn.execute(
+                    """
+                    UPDATE comments
+                    SET llm_status = 'PROCESSING', llm_attempts = llm_attempts + 1,
+                        llm_error_code = NULL
+                    WHERE comment_id = ? AND llm_status = 'PENDING'
+                    """,
+                    (row["comment_id"],),
+                )
+                if claimed.rowcount:
+                    claimed_rows.append(row)
+        if not claimed_rows:
+            return 0
+
+        with ThreadPoolExecutor(max_workers=min(limit, len(claimed_rows))) as executor:
+            futures: list[tuple[sqlite3.Row, Future[tuple[dict[str, Any] | None, OpenRouterError | None]]]] = [
+                (
+                    row,
+                    executor.submit(
+                        self._classify_llm_with_retries,
+                        row["comment_id"],
+                        row["body"],
+                        int(row["llm_attempts"]) + 1,
+                    ),
+                )
+                for row in claimed_rows
+            ]
+            for row, future in futures:
+                result, error = future.result()
+                self._save_llm_result(comment_id=row["comment_id"], result=result, error=error)
+
+        with self._lock, self._connect() as conn:
+            more_pending = conn.execute(
+                "SELECT 1 FROM comments WHERE llm_status = 'PENDING' LIMIT 1"
+            ).fetchone()
+        if more_pending:
+            self.llm_work_available.set()
+        return len(claimed_rows)
+
+    def _classify_llm_with_retries(
+        self, comment_id: str, body: str, attempts: int
+    ) -> tuple[dict[str, Any] | None, OpenRouterError | None]:
+        assert self.openrouter is not None
+        current_attempt = attempts
+        while True:
+            try:
+                return self.openrouter.classify(body), None
+            except OpenRouterError as exc:
+                if exc.code not in LLM_RETRYABLE_ERRORS or current_attempt >= MAX_LLM_ATTEMPTS:
+                    return None, exc
+                threading.Event().wait(min(2 ** (current_attempt - 1), 4))
+                with self._lock, self._connect() as conn:
+                    updated = conn.execute(
+                        "UPDATE comments SET llm_attempts = llm_attempts + 1 WHERE comment_id = ? AND llm_status = 'PROCESSING'",
+                        (comment_id,),
+                    )
+                if not updated.rowcount:
+                    return None, OpenRouterError("LLM_INTERRUPTED", "Lượt kiểm tra LLM đã bị gián đoạn.")
+                current_attempt += 1
+            except Exception:
+                return None, OpenRouterError("LLM_INTERNAL_ERROR", "Lượt kiểm tra LLM gặp lỗi nội bộ.")
+
+    def _save_llm_result(
+        self,
+        *,
+        comment_id: str,
+        result: dict[str, Any] | None,
+        error: OpenRouterError | None,
+    ) -> None:
+        with self._lock, self._connect() as conn:
+            if result is not None:
+                raw_labels = result.get("labels", {})
+                labels = {label: bool(raw_labels.get(label, False)) for label in LLM_LABEL_ORDER}
+                conn.execute(
+                    """
+                    UPDATE comments
+                    SET llm_status = 'COMPLETED', llm_labels_json = ?, llm_reason = ?,
+                        llm_cost_usd = ?, llm_error_code = NULL
+                    WHERE comment_id = ? AND llm_status = 'PROCESSING'
+                    """,
+                    (json.dumps(labels), str(result.get("reason", ""))[:160], result.get("cost_usd"), comment_id),
+                )
+            else:
+                conn.execute(
+                    "UPDATE comments SET llm_status = 'FAILED', llm_error_code = ? WHERE comment_id = ? AND llm_status = 'PROCESSING'",
+                    (error.code if error else "LLM_INTERNAL_ERROR", comment_id),
+                )
+
+    def requeue_processing_llm(self) -> None:
+        """Recover interrupted LLM calls without allowing endless retry loops."""
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                """
+                UPDATE comments
+                SET llm_status = CASE WHEN llm_attempts >= ? THEN 'FAILED' ELSE 'PENDING' END,
+                    llm_error_code = CASE WHEN llm_attempts >= ? THEN 'LLM_INTERRUPTED' ELSE llm_error_code END
+                WHERE llm_status = 'PROCESSING'
+                """,
+                (MAX_LLM_ATTEMPTS, MAX_LLM_ATTEMPTS),
+            )
+            pending = conn.execute("SELECT 1 FROM comments WHERE llm_status = 'PENDING' LIMIT 1").fetchone()
+        if pending:
+            self.llm_work_available.set()
+
     def _save_analysis_result(
         self,
         *,
@@ -316,12 +517,27 @@ class SafeSpaceStore:
         outcome: AnalysisOutcome,
     ) -> None:
         now = _utc_now()
+        should_queue_llm = (
+            outcome.analysis_status == "COMPLETED"
+            and outcome.content_status == "HELD"
+            and bool(outcome.flagged_labels)
+        )
+        llm_status = "NOT_REQUESTED"
+        llm_error_code = None
+        if should_queue_llm:
+            if self.openrouter is not None and self.openrouter.configured:
+                llm_status = "PENDING"
+            else:
+                llm_status = "FAILED"
+                llm_error_code = "LLM_NOT_CONFIGURED"
+
         with self._lock, self._connect() as conn:
             updated = conn.execute(
                 """
                 UPDATE comments
                 SET content_status = ?, analysis_status = ?, routing_reason = ?,
-                    release_id = ?, score_source = ?, scores_json = ?, flagged_labels_json = ?
+                    release_id = ?, score_source = ?, scores_json = ?, flagged_labels_json = ?,
+                    llm_status = ?, llm_error_code = ?
                 WHERE comment_id = ? AND analysis_status = 'PROCESSING'
                 """,
                 (
@@ -332,20 +548,32 @@ class SafeSpaceStore:
                     outcome.score_source,
                     json.dumps(outcome.scores),
                     json.dumps(outcome.flagged_labels),
+                    llm_status,
+                    llm_error_code,
                     comment_id,
                 ),
             )
-            if updated.rowcount == 0 or outcome.content_status not in ("HELD", "PENDING"):
+            if updated.rowcount == 0:
+                return
+            if should_queue_llm and llm_status == "PENDING":
+                self.llm_work_available.set()
+            if outcome.content_status not in ("HELD", "PENDING"):
                 return
 
             count_row = conn.execute(
                 "SELECT COUNT(*) AS cnt FROM moderation_cases"
             ).fetchone()
+            existing_case = conn.execute(
+                "SELECT 1 FROM moderation_cases WHERE comment_id = ?", (comment_id,)
+            ).fetchone()
+            if existing_case:
+                return
             seq_num = 3000 + int(count_row["cnt"] if count_row else 0) + 1
             case_id = f"YT-{seq_num}"
             context_msg = (
-                f"Collected from YouTube video '{source}' (ID: {video_id}). "
-                f"Analyzed by {outcome.release_id} ({outcome.score_source})."
+                f"Nguồn: {source} (ID video: {video_id}). "
+                f"Model: {outcome.release_id} ({outcome.score_source}). "
+                "LLM chỉ đưa ý kiến tham khảo; moderator quyết định cuối cùng."
             )
             conn.execute(
                 """
@@ -375,7 +603,9 @@ class SafeSpaceStore:
                     SUM(CASE WHEN analysis_status IN ('COMPLETED', 'FAILED') THEN 1 ELSE 0 END) AS analyzed_comments,
                     SUM(CASE WHEN content_status = 'PUBLISHED' THEN 1 ELSE 0 END) AS published_comments,
                     SUM(CASE WHEN content_status = 'HELD' THEN 1 ELSE 0 END) AS held_comments,
-                    SUM(CASE WHEN content_status = 'PENDING' THEN 1 ELSE 0 END) AS pending_moderation
+                    SUM(CASE WHEN content_status = 'PENDING' THEN 1 ELSE 0 END) AS pending_moderation,
+                    SUM(CASE WHEN llm_status = 'PENDING' THEN 1 ELSE 0 END) AS pending_llm,
+                    SUM(CASE WHEN llm_status = 'PROCESSING' THEN 1 ELSE 0 END) AS processing_llm
                 FROM comments
                 """
             ).fetchone()
@@ -392,6 +622,8 @@ class SafeSpaceStore:
                 "published_comments",
                 "held_comments",
                 "pending_moderation",
+                "pending_llm",
+                "processing_llm",
             )
         } | {"total_cases": int(case_row["total_cases"] or 0)}
 
@@ -401,10 +633,10 @@ class SafeSpaceStore:
         return int(row["cnt"] or 0)
 
     def clear_all_comment_data(self) -> tuple[bool, dict[str, int]]:
-        """Clear local test records after refusing while model inference is in flight."""
+        """Clear local test records only when model and LLM workers are idle."""
         with self._lock, self._connect() as conn:
             processing_row = conn.execute(
-                "SELECT COUNT(*) AS cnt FROM comments WHERE analysis_status = 'PROCESSING'"
+                "SELECT COUNT(*) AS cnt FROM comments WHERE analysis_status = 'PROCESSING' OR llm_status = 'PROCESSING'"
             ).fetchone()
             processing_count = int(processing_row["cnt"] or 0)
             if processing_count:
@@ -462,7 +694,13 @@ class SafeSpaceStore:
                     c.content_status,
                     c.analysis_status,
                     c.scores_json,
+                    c.flagged_labels_json,
                     c.score_source,
+                    c.llm_status,
+                    c.llm_labels_json,
+                    c.llm_reason,
+                    c.llm_cost_usd,
+                    c.llm_error_code,
                     c.created_at
                 FROM moderation_cases mc
                 JOIN comments c ON c.comment_id = mc.comment_id
@@ -494,11 +732,19 @@ class SafeSpaceStore:
                     "body": r["body"],
                     "priority": r["priority"],
                     "status": r["ui_status"],
+                    "analysis_status": r["analysis_status"],
+                    "content_status": r["content_status"],
                     "review_status": r["review_status"],
                     "reason": r["reason"],
                     "signals": ui_signals,
                     "raw_scores": raw_scores,
+                    "flagged_labels": json.loads(r["flagged_labels_json"]),
                     "score_source": r["score_source"],
+                    "llm_status": r["llm_status"],
+                    "llm_labels": json.loads(r["llm_labels_json"]) if r["llm_labels_json"] else None,
+                    "llm_reason": r["llm_reason"],
+                    "llm_cost_usd": r["llm_cost_usd"],
+                    "llm_error_code": r["llm_error_code"],
                     "context": r["context"],
                     "decision": r["decision"],
                     "row_version": r["row_version"],
@@ -514,6 +760,7 @@ class SafeSpaceStore:
                     """
                     SELECT * FROM comments
                     WHERE video_id = ? AND content_status = 'PUBLISHED'
+                        AND source != 'SafeSpace Dashboard'
                     ORDER BY created_at DESC
                     LIMIT ?
                     """,
@@ -523,7 +770,7 @@ class SafeSpaceStore:
                 rows = conn.execute(
                     """
                     SELECT * FROM comments
-                    WHERE content_status = 'PUBLISHED'
+                    WHERE content_status = 'PUBLISHED' AND source != 'SafeSpace Dashboard'
                     ORDER BY created_at DESC
                     LIMIT ?
                     """,
@@ -543,6 +790,44 @@ class SafeSpaceStore:
                 "analysis_status": r["analysis_status"],
                 "routing_reason": r["routing_reason"],
                 "scores": json.loads(r["scores_json"]),
+                "flagged_labels": json.loads(r["flagged_labels_json"]),
+                "llm_status": r["llm_status"],
+                "llm_labels": json.loads(r["llm_labels_json"]) if r["llm_labels_json"] else None,
+                "llm_reason": r["llm_reason"],
+                "llm_cost_usd": r["llm_cost_usd"],
+                "llm_error_code": r["llm_error_code"],
+            }
+            for r in rows
+        ]
+
+    def list_dashboard_comments(self, limit: int = 10) -> list[dict[str, Any]]:
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM comments
+                WHERE source = 'SafeSpace Dashboard'
+                ORDER BY created_at DESC LIMIT ?
+                """,
+                (max(1, min(int(limit), 50)),),
+            ).fetchall()
+        return [
+            {
+                "comment_id": r["comment_id"],
+                "video_id": r["video_id"],
+                "source": r["source"],
+                "author": r["author"],
+                "initials": r["initials"],
+                "time": r["published_time"],
+                "body": r["body"],
+                "content_status": r["content_status"],
+                "analysis_status": r["analysis_status"],
+                "routing_reason": r["routing_reason"],
+                "flagged_labels": json.loads(r["flagged_labels_json"]),
+                "llm_status": r["llm_status"],
+                "llm_labels": json.loads(r["llm_labels_json"]) if r["llm_labels_json"] else None,
+                "llm_reason": r["llm_reason"],
+                "llm_cost_usd": r["llm_cost_usd"],
+                "llm_error_code": r["llm_error_code"],
             }
             for r in rows
         ]
@@ -598,7 +883,9 @@ class SafeSpaceStore:
             conn.execute(
                 """
                 UPDATE comments
-                SET content_status = ?, content_version = content_version + 1
+                SET content_status = ?, content_version = content_version + 1,
+                    llm_status = CASE WHEN llm_status = 'PENDING' THEN 'CANCELLED' ELSE llm_status END,
+                    llm_error_code = CASE WHEN llm_status = 'PENDING' THEN 'MODERATOR_DECIDED' ELSE llm_error_code END
                 WHERE comment_id = ?
                 """,
                 (next_visibility, case_row["comment_id"]),
