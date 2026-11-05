@@ -1,6 +1,6 @@
 # SafeSpace moderator dashboard
 
-This folder contains the React/TypeScript moderator dashboard and Embed Lab. When the local backend is running, the dashboard polls its moderation queue, analysis backlog, and published comment feed.
+This folder contains the React/TypeScript user dashboard, system builder dashboard, and Embed Lab. `/user` is for posting and viewing comments; `/builder` is for moderation, model evaluation, and system controls. When the local backend is running, the dashboard polls its moderation queue, analysis backlog, and published comment feed.
 
 ## Run locally
 

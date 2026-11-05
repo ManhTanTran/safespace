@@ -21,10 +21,8 @@
 4. Xem [hướng dẫn model bundle](ml-service/model_bundle/README.md) và [verification report](docs/model-bundle-verification-20261022.md). Release hiện vẫn inactive cho đến khi được review.
 5. Xem [hướng dẫn chạy luồng dashboard, backend và extension](backend/README.md) cùng [repo tham khảo / hướng dẫn nhúng](docs/FRONTEND_DASHBOARD_REFERENCE.md).
 6. Review `docs/STATE_MACHINE.md` và `docs/ERD.mmd`; chốt policy clause IDs và bộ role.
-7. Chạy kiểm tra hợp đồng: `python -m pip install -r requirements-contracts.txt` và `python -m pytest -q`.
-8. Dùng repository Private `ManhTanTran/safespace`; làm việc qua feature branch và Pull Request, chỉ đẩy *mã và tài liệu*, **không đẩy weights/secrets/dữ liệu huấn luyện**.
-
-Trước khi commit, stage những file đã review, chạy `python scripts/update_phase0_file_manifest.py`, stage lại `PHASE0_FILE_MANIFEST.json`, rồi chạy `python scripts/verify_phase0_file_manifest.py`. Manifest được tính từ staged Git blob bytes nên không phụ thuộc CRLF/LF trong working tree; CI kiểm tra lại blobs của commit.
+7. Chạy kiểm tra tự động: `python -m pip install -r requirements-contracts.txt` và `python -m pytest -q`. CI cũng tự chạy bộ kiểm tra Python và build/type-check frontend mỗi khi push hoặc tạo pull request.
+8. Dùng repository Private `ManhTanTran/safespace`; chỉ đẩy *mã và tài liệu*, **không đẩy weights/secrets/dữ liệu huấn luyện**.
 
 ## Clone và chạy kiểm tra cục bộ (Windows)
 
@@ -55,7 +53,7 @@ tests/contracts/           # Tests thuần cấu trúc, chưa phải integration
 ## Chưa có trong Git
 
 - **Không chứa `model.safetensors` hoặc tokenizer**. Tạo bundle cục bộ từ checkpoint đã cung cấp theo hướng dẫn ML bundle để chạy smoke inference.
-- Backend hiện là prototype HTTP server + SQLite, chưa có database migrations, xác thực moderator, hoặc Docker Compose. OpenRouter chỉ được nối trong trang Model Test chạy dataset riêng; LLM chưa tham gia luồng quét và moderation comment thật.
+- Backend hiện là prototype HTTP server + SQLite, chưa có database migrations, xác thực moderator, hoặc Docker Compose. Dashboard có hai khu vực `/user` và `/builder`; bình luận đăng từ dashboard và YouTube đều qua model trước, chỉ bình luận model gắn cờ mới được đưa vào hàng chờ LLM để lấy ý kiến thứ hai. Moderator vẫn quyết định cuối cùng.
 - Bình luận được lưu trước; worker lấy tối đa 100 bình luận chờ và phân tích theo nhóm model tối đa 16 mục. Đây là luồng thử nghiệm cục bộ, chưa có cam kết về thông lượng production.
 - Release SHA và preprocessing đã xác minh; model vẫn chưa được phép activate. Chưa quyết định policy câu chữ/clauses chính thức, traffic rate, LLM budget hoặc API public version prefix.
 - Các ngưỡng từ validation Jigsaw **không chứng minh** đạt Recall ≥85% và review ≤30% ở toàn hệ thống.

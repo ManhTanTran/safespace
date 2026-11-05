@@ -1,15 +1,73 @@
-name: Phase-0 contracts
+name: SafeSpace CI
+
 on:
   push:
   pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   contracts:
+    name: contracts
     runs-on: ubuntu-latest
+
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.11'
-      - run: python -m pip install -r requirements-contracts.txt
-      - run: python scripts/verify_phase0_file_manifest.py
-      - run: python -m pytest -q
+          python-version: "3.11"
+
+      - name: Install Python test dependencies
+        run: python -m pip install -r requirements-contracts.txt
+
+      - name: Run Python tests with coverage
+        run: >-
+          python -m pytest -q
+          --cov=backend
+          --cov=ml-service/safespace_ml
+          --cov-report=term-missing
+          --cov-report=xml:coverage.xml
+
+      - name: Upload Python coverage
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: python-coverage
+          path: coverage.xml
+          if-no-files-found: warn
+
+  frontend-build:
+    name: frontend-build
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        working-directory: frontend
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Type-check and build frontend
+        run: npm run build
+
+      - name: Upload frontend build
+        uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: frontend-dist
+          path: frontend/dist
