@@ -21,8 +21,8 @@ from .openrouter_client import OpenRouterClient
 from .model_tests import get_model_test, start_model_test
 
 
-STORE = SafeSpaceStore()
 OPENROUTER = OpenRouterClient()
+STORE = SafeSpaceStore(openrouter=OPENROUTER)
 WORKER_STOP = threading.Event()
 
 
@@ -44,6 +44,24 @@ def _analysis_worker() -> None:
             STORE.work_available.clear()
 
 
+def _llm_worker() -> None:
+    """Check only flagged comments in a background queue, two requests at a time."""
+    while not WORKER_STOP.is_set():
+        try:
+            processed = STORE.process_pending_llm_batch(batch_size=2)
+        except Exception as exc:
+            print(f"Worker LLM gặp lỗi {type(exc).__name__}; sẽ đưa lượt chưa xong về hàng chờ.")
+            try:
+                STORE.requeue_processing_llm()
+            except Exception:
+                pass
+            WORKER_STOP.wait(timeout=1.0)
+            continue
+        if processed == 0:
+            STORE.llm_work_available.wait(timeout=1.0)
+            STORE.llm_work_available.clear()
+
+
 class SafeSpaceRequestHandler(BaseHTTPRequestHandler):
     server_version = "SafeSpaceBackend/0.1"
 
@@ -52,6 +70,8 @@ class SafeSpaceRequestHandler(BaseHTTPRequestHandler):
         local_origins = {
             "http://127.0.0.1:5173",
             "http://localhost:5173",
+            "http://127.0.0.1:5174",
+            "http://localhost:5174",
         }
         if origin in local_origins or origin.startswith("chrome-extension://"):
             self.send_header("Access-Control-Allow-Origin", origin)
@@ -128,6 +148,10 @@ class SafeSpaceRequestHandler(BaseHTTPRequestHandler):
             video_id = query.get("video_id", [None])[0]
             items = STORE.list_comments_feed(video_id=video_id, limit=100)
             self._send_json(200, {"items": items, "total_count": STORE.count_comments()})
+            return
+
+        if path == "/api/dashboard/comments":
+            self._send_json(200, {"items": STORE.list_dashboard_comments(limit=10)})
             return
 
         match_model_test = re.fullmatch(r"/api/model-tests/([a-f0-9]{32})", path)
@@ -281,7 +305,7 @@ class SafeSpaceRequestHandler(BaseHTTPRequestHandler):
                 409,
                 {
                     "code": "ANALYSIS_IN_PROGRESS",
-                    "message": f"Có {counts['processing']} bình luận đang được phân tích. Hãy đợi xử lý xong rồi thử lại.",
+                    "message": f"Có {counts['processing']} bình luận đang được model hoặc LLM xử lý. Hãy đợi xong rồi thử lại.",
                     "processing": counts["processing"],
                 },
             )
@@ -308,7 +332,9 @@ def run_server(host: str = "127.0.0.1", port: int = 8000) -> None:
     server = ThreadingHTTPServer((host, port), SafeSpaceRequestHandler)
     WORKER_STOP.clear()
     worker = threading.Thread(target=_analysis_worker, name="safespace-analysis-worker", daemon=True)
+    llm_worker = threading.Thread(target=_llm_worker, name="safespace-llm-worker", daemon=True)
     worker.start()
+    llm_worker.start()
     print(f"SafeSpace Backend listening on http://{host}:{port} (analyzer={STORE.analyzer.mode})")
     try:
         server.serve_forever()
@@ -318,7 +344,9 @@ def run_server(host: str = "127.0.0.1", port: int = 8000) -> None:
         server.server_close()
         WORKER_STOP.set()
         STORE.work_available.set()
+        STORE.llm_work_available.set()
         worker.join(timeout=3)
+        llm_worker.join(timeout=3)
 
 
 if __name__ == "__main__":
