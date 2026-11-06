@@ -141,6 +141,8 @@ def _run_job(job_id: str) -> None:
             *,
             llm_labels: dict[str, bool] | None = None,
             llm_reason: str = "",
+            llm_evidence: list[dict[str, Any]] | None = None,
+            llm_uncertainty: str = "",
             uncertain_labels: list[str] | None = None,
             llm_error: dict[str, str] | None = None,
         ) -> None:
@@ -164,6 +166,8 @@ def _run_job(job_id: str) -> None:
                     "model_labels": model_labels,
                     "llm_labels": llm_labels,
                     "llm_reason": llm_reason,
+                    "llm_evidence": llm_evidence or [],
+                    "llm_uncertainty": llm_uncertainty,
                     "hybrid_labels": hybrid_labels,
                     "hybrid_uses_llm": bool(uncertain_labels),
                     "uncertain_labels": uncertain_labels or [],
@@ -184,9 +188,18 @@ def _run_job(job_id: str) -> None:
                     label: llm_labels[label] if label in uncertain_labels else model_labels[label]
                     for label in LABEL_ORDER
                 }
-                return item, llm_labels, hybrid_labels, llm_result["reason"], None, llm_result.get("cost_usd")
+                return (
+                    item,
+                    llm_labels,
+                    hybrid_labels,
+                    llm_result["reason"],
+                    llm_result["evidence"],
+                    llm_result["uncertainty"],
+                    None,
+                    llm_result.get("cost_usd"),
+                )
             except OpenRouterError as exc:
-                return item, None, model_labels, "", {"code": exc.code, "message": exc.message}, None
+                return item, None, model_labels, "", [], "", {"code": exc.code, "message": exc.message}, None
 
         def collect_finished(pool: ThreadPoolExecutor, *, wait_for_one: bool) -> bool:
             nonlocal completed_rows, llm_succeeded, llm_failed
@@ -198,7 +211,7 @@ def _run_job(job_id: str) -> None:
                 timeout=None if wait_for_one else 0,
             )
             for future in done:
-                item, llm_labels, hybrid_labels, reason, error, cost = future.result()
+                item, llm_labels, hybrid_labels, reason, evidence, uncertainty, error, cost = future.result()
                 index, sample, scores, model_labels, uncertain_labels = item
                 pending.pop(future, None)
                 add_result(
@@ -209,6 +222,8 @@ def _run_job(job_id: str) -> None:
                     hybrid_labels,
                     llm_labels=llm_labels,
                     llm_reason=reason,
+                    llm_evidence=evidence,
+                    llm_uncertainty=uncertainty,
                     uncertain_labels=uncertain_labels,
                     llm_error=error,
                 )

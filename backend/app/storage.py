@@ -91,6 +91,8 @@ class SafeSpaceStore:
                     llm_status TEXT NOT NULL DEFAULT 'NOT_REQUESTED',
                     llm_labels_json TEXT,
                     llm_reason TEXT,
+                    llm_evidence_json TEXT,
+                    llm_uncertainty TEXT,
                     llm_cost_usd REAL,
                     llm_error_code TEXT,
                     llm_attempts INTEGER NOT NULL DEFAULT 0,
@@ -134,6 +136,8 @@ class SafeSpaceStore:
                 "llm_status": "TEXT NOT NULL DEFAULT 'NOT_REQUESTED'",
                 "llm_labels_json": "TEXT",
                 "llm_reason": "TEXT",
+                "llm_evidence_json": "TEXT",
+                "llm_uncertainty": "TEXT",
                 "llm_cost_usd": "REAL",
                 "llm_error_code": "TEXT",
                 "llm_attempts": "INTEGER NOT NULL DEFAULT 0",
@@ -251,6 +255,8 @@ class SafeSpaceStore:
                         "llm_status": existing["llm_status"],
                         "llm_labels": json.loads(existing["llm_labels_json"]) if existing["llm_labels_json"] else None,
                         "llm_reason": existing["llm_reason"],
+                        "llm_evidence": json.loads(existing["llm_evidence_json"]) if existing["llm_evidence_json"] else None,
+                        "llm_uncertainty": existing["llm_uncertainty"],
                         "llm_cost_usd": existing["llm_cost_usd"],
                         "llm_error_code": existing["llm_error_code"],
                         "llm_attempts": existing["llm_attempts"],
@@ -507,6 +513,7 @@ class SafeSpaceStore:
                     """
                     UPDATE comments
                     SET llm_status = 'COMPLETED', llm_labels_json = ?, llm_reason = ?,
+                        llm_evidence_json = ?, llm_uncertainty = ?,
                         llm_cost_usd = ?, llm_error_code = NULL,
                         llm_generation_id = ?, llm_provider = ?, llm_model = ?,
                         llm_finish_reason = ?, llm_prompt_tokens = ?, llm_completion_tokens = ?
@@ -514,7 +521,9 @@ class SafeSpaceStore:
                     """,
                     (
                         json.dumps(labels),
-                        str(result.get("reason", ""))[:160],
+                        str(result.get("reason", ""))[:500],
+                        json.dumps(result.get("evidence", []), ensure_ascii=False),
+                        str(result.get("uncertainty", ""))[:300],
                         result.get("cost_usd"),
                         result.get("generation_id"),
                         result.get("provider"),
@@ -563,7 +572,7 @@ class SafeSpaceStore:
             self.llm_work_available.set()
 
     def retry_failed_llm(self, comment_id: str) -> tuple[int, dict[str, Any]]:
-        """Queue one explicitly requested LLM retry without rerunning the model."""
+        """Retry a failed LLM job or upgrade a completed legacy explanation."""
         if self.openrouter is None or not self.openrouter.configured:
             return 503, {
                 "code": "LLM_NOT_CONFIGURED",
@@ -573,7 +582,8 @@ class SafeSpaceStore:
         with self._lock, self._connect() as conn:
             row = conn.execute(
                 """
-                SELECT c.llm_status, c.analysis_status, c.content_status,
+                SELECT c.llm_status, c.llm_evidence_json, c.llm_uncertainty,
+                       c.analysis_status, c.content_status,
                        c.flagged_labels_json, mc.decision
                 FROM comments c
                 LEFT JOIN moderation_cases mc ON mc.comment_id = c.comment_id
@@ -583,10 +593,14 @@ class SafeSpaceStore:
             ).fetchone()
             if row is None:
                 return 404, {"code": "COMMENT_NOT_FOUND", "message": "Không tìm thấy bình luận này."}
-            if row["llm_status"] != "FAILED":
+            is_legacy_result = (
+                row["llm_status"] == "COMPLETED"
+                and (row["llm_evidence_json"] is None or row["llm_uncertainty"] is None)
+            )
+            if row["llm_status"] != "FAILED" and not is_legacy_result:
                 return 409, {
                     "code": "LLM_RETRY_NOT_ALLOWED",
-                    "message": "Chỉ có thể chạy lại comment đang ở trạng thái LLM lỗi.",
+                    "message": "Chỉ có thể chạy lại lượt LLM bị lỗi hoặc chưa có giải thích theo định dạng mới.",
                 }
             if row["analysis_status"] != "COMPLETED" or row["content_status"] != "HELD" or row["decision"]:
                 return 409, {
@@ -607,11 +621,15 @@ class SafeSpaceStore:
                 """
                 UPDATE comments
                 SET llm_status = 'PENDING', llm_attempts = 0,
-                    llm_labels_json = NULL, llm_reason = NULL, llm_cost_usd = NULL,
+                    llm_labels_json = NULL, llm_reason = NULL, llm_evidence_json = NULL,
+                    llm_uncertainty = NULL, llm_cost_usd = NULL,
                     llm_error_code = NULL, llm_generation_id = NULL, llm_provider = NULL,
                     llm_model = NULL, llm_finish_reason = NULL,
                     llm_prompt_tokens = NULL, llm_completion_tokens = NULL
-                WHERE comment_id = ? AND llm_status = 'FAILED'
+                WHERE comment_id = ? AND (
+                    llm_status = 'FAILED'
+                    OR (llm_status = 'COMPLETED' AND (llm_evidence_json IS NULL OR llm_uncertainty IS NULL))
+                )
                 """,
                 (comment_id,),
             )
@@ -770,7 +788,8 @@ class SafeSpaceStore:
                     c.published_time, c.body, c.created_at,
                     c.content_status, c.analysis_status, c.routing_reason,
                     c.release_id, c.score_source, c.scores_json, c.flagged_labels_json,
-                    c.llm_status, c.llm_labels_json, c.llm_reason, c.llm_cost_usd,
+                    c.llm_status, c.llm_labels_json, c.llm_reason, c.llm_evidence_json,
+                    c.llm_uncertainty, c.llm_cost_usd,
                     c.llm_error_code, c.llm_attempts, c.llm_generation_id, c.llm_provider,
                     c.llm_model, c.llm_finish_reason, c.llm_prompt_tokens, c.llm_completion_tokens,
                     mc.case_id, mc.priority, mc.review_status, mc.ui_status,
@@ -803,6 +822,8 @@ class SafeSpaceStore:
                 "llm_status": row["llm_status"],
                 "llm_labels": json.loads(row["llm_labels_json"]) if row["llm_labels_json"] else None,
                 "llm_reason": row["llm_reason"],
+                "llm_evidence": json.loads(row["llm_evidence_json"]) if row["llm_evidence_json"] else None,
+                "llm_uncertainty": row["llm_uncertainty"],
                 "llm_cost_usd": row["llm_cost_usd"],
                 "llm_error_code": row["llm_error_code"],
                 "llm_attempts": row["llm_attempts"],
@@ -891,6 +912,8 @@ class SafeSpaceStore:
                     c.llm_status,
                     c.llm_labels_json,
                     c.llm_reason,
+                    c.llm_evidence_json,
+                    c.llm_uncertainty,
                     c.llm_cost_usd,
                     c.llm_error_code,
                     c.created_at
@@ -935,6 +958,8 @@ class SafeSpaceStore:
                     "llm_status": r["llm_status"],
                     "llm_labels": json.loads(r["llm_labels_json"]) if r["llm_labels_json"] else None,
                     "llm_reason": r["llm_reason"],
+                    "llm_evidence": json.loads(r["llm_evidence_json"]) if r["llm_evidence_json"] else None,
+                    "llm_uncertainty": r["llm_uncertainty"],
                     "llm_cost_usd": r["llm_cost_usd"],
                     "llm_error_code": r["llm_error_code"],
                     "context": r["context"],
@@ -986,6 +1011,8 @@ class SafeSpaceStore:
                 "llm_status": r["llm_status"],
                 "llm_labels": json.loads(r["llm_labels_json"]) if r["llm_labels_json"] else None,
                 "llm_reason": r["llm_reason"],
+                "llm_evidence": json.loads(r["llm_evidence_json"]) if r["llm_evidence_json"] else None,
+                "llm_uncertainty": r["llm_uncertainty"],
                 "llm_cost_usd": r["llm_cost_usd"],
                 "llm_error_code": r["llm_error_code"],
             }
@@ -1018,6 +1045,8 @@ class SafeSpaceStore:
                 "llm_status": r["llm_status"],
                 "llm_labels": json.loads(r["llm_labels_json"]) if r["llm_labels_json"] else None,
                 "llm_reason": r["llm_reason"],
+                "llm_evidence": json.loads(r["llm_evidence_json"]) if r["llm_evidence_json"] else None,
+                "llm_uncertainty": r["llm_uncertainty"],
                 "llm_cost_usd": r["llm_cost_usd"],
                 "llm_error_code": r["llm_error_code"],
             }
