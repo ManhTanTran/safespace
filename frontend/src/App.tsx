@@ -17,6 +17,7 @@ import {
   Inbox,
   LayoutDashboard,
   MessageCircle,
+  Moon,
   MoreHorizontal,
   PanelLeftClose,
   Play,
@@ -28,6 +29,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   Sparkles,
+  Sun,
   ThumbsUp,
   Trash2,
   UserRound,
@@ -35,6 +37,8 @@ import {
   X,
 } from 'lucide-react';
 import type { ReactNode } from 'react';
+import { PipelineDemoPage } from './PipelineDemo';
+import { llmErrorMessage, type PipelineComment } from './PipelineLive';
 
 type Status = 'needs-review' | 'decided';
 type FilterKey = 'all' | 'needs-review' | 'high-priority' | 'decided';
@@ -173,8 +177,9 @@ function dashboardCommentStage(comment: FeedComment) {
   return comment.content_status || 'Đang xử lý';
 }
 
-const BACKEND_URL = 'http://127.0.0.1:8000';
+const BACKEND_URL = (import.meta.env.VITE_BACKEND_URL || 'http://127.0.0.1:8000').replace(/\/+$/, '');
 const SAMPLE_CASES_HIDDEN_KEY = 'safespace-sample-cases-hidden';
+const THEME_STORAGE_KEY = 'safespace-theme';
 
 const seedCases: ReviewCase[] = [
   {
@@ -231,8 +236,9 @@ const decisionReasons = [
 ];
 
 function App() {
+  const [theme, setTheme] = useState<'dark' | 'light'>(() => window.localStorage.getItem(THEME_STORAGE_KEY) === 'light' ? 'light' : 'dark');
   const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>(() => workspaceModeFromPath(window.location.pathname));
-  const [page, setPage] = useState<'queue' | 'embed' | 'model-test'>(() => workspaceModeFromPath(window.location.pathname) === 'system' ? 'model-test' : 'queue');
+  const [page, setPage] = useState<'queue' | 'embed' | 'pipeline' | 'model-test'>(() => workspaceModeFromPath(window.location.pathname) === 'system' ? 'pipeline' : 'queue');
   const [localCases, setLocalCases] = useState<ReviewCase[]>(seedCases);
   const [sampleCasesHidden, setSampleCasesHidden] = useState(() => window.localStorage.getItem(SAMPLE_CASES_HIDDEN_KEY) === 'true');
   const [liveCases, setLiveCases] = useState<ReviewCase[]>([]);
@@ -255,11 +261,19 @@ function App() {
   const [dashboardComment, setDashboardComment] = useState('');
   const [postingDashboardComment, setPostingDashboardComment] = useState(false);
   const [dashboardComments, setDashboardComments] = useState<FeedComment[]>([]);
+  const [pipelineComments, setPipelineComments] = useState<PipelineComment[]>([]);
+  const [pipelineTotal, setPipelineTotal] = useState(0);
+  const [retryingLlmCommentId, setRetryingLlmCommentId] = useState<string | null>(null);
   const [embedComments, setEmbedComments] = useState<FeedComment[]>([
     { author: 'Nina Park', body: 'The example at 02:14 made the whole idea click. Thank you!', time: '3d ago' },
     { author: 'Chris Patel', body: 'Would love a follow-up on how you test this with a keyboard.', time: '5d ago' },
   ]);
   const [collapsed, setCollapsed] = useState(false);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    window.localStorage.setItem(THEME_STORAGE_KEY, theme);
+  }, [theme]);
 
   function switchWorkspaceMode(nextMode: WorkspaceMode) {
     const nextPath = workspacePath(nextMode);
@@ -267,7 +281,7 @@ function App() {
       window.history.pushState({}, '', nextPath);
     }
     setWorkspaceMode(nextMode);
-    setPage(nextMode === 'system' ? 'model-test' : 'queue');
+    setPage(nextMode === 'system' ? 'pipeline' : 'queue');
     setNotice('');
   }
 
@@ -279,7 +293,7 @@ function App() {
         window.history.replaceState({}, '', `${nextPath}${window.location.search}${window.location.hash}`);
       }
       setWorkspaceMode(nextMode);
-      setPage(nextMode === 'system' ? 'model-test' : 'queue');
+      setPage(nextMode === 'system' ? 'pipeline' : 'queue');
     };
 
     syncModeFromPath();
@@ -295,11 +309,12 @@ function App() {
 
   const syncWithBackend = useCallback(async (showFeedback = false) => {
     try {
-      const [queueRes, feedRes, healthRes, dashboardRes] = await Promise.all([
+      const [queueRes, feedRes, healthRes, dashboardRes, pipelineRes] = await Promise.all([
         fetch(`${BACKEND_URL}/api/moderation/queue?order=${queueOrder}`),
         fetch(`${BACKEND_URL}/api/comments/feed`),
         fetch(`${BACKEND_URL}/health`),
         fetch(`${BACKEND_URL}/api/dashboard/comments`),
+        fetch(`${BACKEND_URL}/api/pipeline/comments?limit=200&order=newest`),
       ]);
       if (!queueRes.ok || !feedRes.ok || !healthRes.ok) {
         setBackendOnline(false);
@@ -309,9 +324,11 @@ function App() {
       const feedData = await feedRes.json();
       const healthData = await healthRes.json();
       const dashboardData = dashboardRes.ok ? await dashboardRes.json() : { items: [] };
+      const pipelineData = pipelineRes.ok ? await pipelineRes.json() : { items: [], total_count: 0 };
       const fetchedCases: ReviewCase[] = Array.isArray(queueData.items) ? queueData.items : [];
       const fetchedFeed: FeedComment[] = Array.isArray(feedData.items) ? feedData.items : [];
       const fetchedDashboardComments: FeedComment[] = Array.isArray(dashboardData.items) ? dashboardData.items : [];
+      const fetchedPipelineComments: PipelineComment[] = Array.isArray(pipelineData.items) ? pipelineData.items : [];
 
       setBackendOnline(true);
       setLiveCases(fetchedCases);
@@ -322,6 +339,8 @@ function App() {
       setProcessingLlm(Number(healthData.processing_llm || 0));
       setLlmConfigured(Boolean(healthData.llm_test_configured));
       setDashboardComments(fetchedDashboardComments);
+      setPipelineComments(fetchedPipelineComments);
+      setPipelineTotal(Number(pipelineData.total_count ?? fetchedPipelineComments.length));
 
       const publishedFeed = fetchedFeed.filter((c) => c.content_status === 'PUBLISHED');
       if (publishedFeed.length > 0) {
@@ -339,6 +358,33 @@ function App() {
       setBackendOnline(false);
     }
   }, [queueOrder]);
+
+  const retryFailedLlm = useCallback(async (commentId: string) => {
+    if (!backendOnline || retryingLlmCommentId !== null) return;
+    setRetryingLlmCommentId(commentId);
+    try {
+      const response = await fetch(`${BACKEND_URL}/api/pipeline/comments/${encodeURIComponent(commentId)}/retry-llm`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}',
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        if (response.status === 404 && typeof payload.message === 'string' && payload.message.startsWith('Unknown route:')) {
+          setNotice('Backend chưa nạp tính năng chạy lại LLM. Hãy khởi động lại backend ở cổng 8001 rồi thử lại.');
+          return;
+        }
+        setNotice(typeof payload.message === 'string' ? payload.message : 'Backend chưa thể chạy lại LLM cho comment này.');
+        return;
+      }
+      setNotice('Đã đưa comment vào hàng chờ LLM. Kết quả sẽ tự cập nhật.');
+      await syncWithBackend(false);
+    } catch {
+      setNotice('Không kết nối được backend; comment chưa được đưa vào hàng chờ LLM.');
+    } finally {
+      setRetryingLlmCommentId(null);
+    }
+  }, [backendOnline, retryingLlmCommentId, syncWithBackend]);
 
   useEffect(() => {
     void syncWithBackend(false);
@@ -589,9 +635,14 @@ function App() {
             <button className={`nav-item ${page === 'embed' ? 'active' : ''}`} onClick={() => setPage('embed')} aria-current={page === 'embed' ? 'page' : undefined}>
               <Code2 size={18} /><span>Embed lab</span><span className="nav-beta">DEMO</span>
             </button>
-          </> : <button className={`nav-item ${page === 'model-test' ? 'active' : ''}`} onClick={() => setPage('model-test')} aria-current={page === 'model-test' ? 'page' : undefined}>
-            <BrainCircuit size={18} /><span>Model Test</span><span className="nav-beta">LLM</span>
-          </button>}
+          </> : <>
+            <button className={`nav-item ${page === 'pipeline' ? 'active' : ''}`} onClick={() => setPage('pipeline')} aria-current={page === 'pipeline' ? 'page' : undefined}>
+              <Inbox size={18} /><span>Pipeline bình luận</span><span className="nav-beta">DEMO</span>
+            </button>
+            <button className={`nav-item ${page === 'model-test' ? 'active' : ''}`} onClick={() => setPage('model-test')} aria-current={page === 'model-test' ? 'page' : undefined}>
+              <BrainCircuit size={18} /><span>Model Test</span><span className="nav-beta">LLM</span>
+            </button>
+          </>}
         </nav>
 
         <div className="sidebar-bottom">
@@ -617,6 +668,17 @@ function App() {
               <span className="status-dot" />
               {backendOnline ? `Backend Live (${totalIngested} comment)` : 'Prototype environment'}
             </span>
+            <button
+              type="button"
+              className="theme-toggle"
+              aria-label={theme === 'dark' ? 'Chuyển sang giao diện sáng' : 'Chuyển sang giao diện tối'}
+              aria-pressed={theme === 'light'}
+              title={theme === 'dark' ? 'Chuyển sang giao diện sáng' : 'Chuyển sang giao diện tối'}
+              onClick={() => setTheme((current) => current === 'dark' ? 'light' : 'dark')}
+            >
+              {theme === 'dark' ? <Sun size={17} aria-hidden="true" /> : <Moon size={17} aria-hidden="true" />}
+              <span>{theme === 'dark' ? 'Sáng' : 'Tối'}</span>
+            </button>
             {workspaceMode === 'moderation' && <button className="help-link" onClick={() => setPage('embed')}><ExternalLink size={14} /> Integration guide</button>}
             <div className="top-avatar" aria-label="Signed in as Alex Lin">AL</div>
           </div>
@@ -630,8 +692,8 @@ function App() {
           {workspaceMode === 'system' ? <div className="prototype-notice system-control-notice" role="note">
             <div className="notice-mark"><ShieldAlert size={17} /></div>
             <div>
-              <strong>Model Test là khu vực benchmark riêng</strong>
-              <span>Trong kiểm duyệt thật, YouTube và dashboard đều qua model trước; chỉ comment bị gắn cờ mới chuyển sang LLM chạy nền. Benchmark vẫn là luồng riêng. Đây là phân khu giao diện, chưa có đăng nhập và phân quyền tài khoản.</span>
+              <strong>Pipeline có thể xem bình luận thật từ backend</strong>
+              <span>Chọn “Bình luận thật” để xem các comment trong database cùng trạng thái model, LLM và moderator. Chế độ demo bên cạnh chỉ minh họa, không thay đổi dữ liệu.</span>
             </div>
             <span className="inactive-pill"><span /> {backendOnline ? 'Backend kết nối' : 'Backend chưa chạy'}</span>
           </div> : <div className="prototype-notice" role="note">
@@ -653,7 +715,7 @@ function App() {
 
           {workspaceMode === 'system' ? <>
             <div className="page-heading system-control-heading">
-              <div><div className="eyebrow"><span className="eyebrow-line" /> SYSTEM OPERATIONS</div><h1>Điều khiển hệ thống</h1><p>Kiểm tra tình trạng backend và đánh giá chất lượng model trên dataset.</p></div>
+              <div><div className="eyebrow"><span className="eyebrow-line" /> SYSTEM OPERATIONS</div><h1>Điều khiển hệ thống</h1><p>Theo dõi luồng xử lý bình luận và kiểm tra chất lượng model.</p></div>
               <span className="system-access-note"><Shield size={15} /> Chưa bật phân quyền</span>
             </div>
             <section className="metric-grid system-metric-grid" aria-label="Trạng thái hệ thống">
@@ -662,7 +724,7 @@ function App() {
               <Metric icon={<Clock3 size={17} />} label="Đang chờ / xử lý" value={`${pendingAnalysis} / ${processingAnalysis}`} detail="Hàng đợi model hiện tại" tone="amber" />
               <Metric icon={<BrainCircuit size={17} />} label="LLM kiểm duyệt" value={llmConfigured ? 'ON' : 'OFF'} detail={`Chỉ case bị gắn cờ · ${pendingLlm} chờ · ${processingLlm} đang chạy`} tone="violet" />
             </section>
-            <ModelTestPage backendOnline={backendOnline} />
+            {page === 'pipeline' ? <PipelineDemoPage backendOnline={backendOnline} llmConfigured={llmConfigured} comments={pipelineComments} totalCount={pipelineTotal} onRetryLlm={(commentId) => void retryFailedLlm(commentId)} retryingLlmCommentId={retryingLlmCommentId} /> : <ModelTestPage backendOnline={backendOnline} />}
           </> : page === 'queue' ? (
             <>
               <div className="page-heading">
@@ -702,7 +764,7 @@ function App() {
                     <article className="dashboard-comment-item" key={item.comment_id}>
                       <div><strong>{item.author}</strong><span>{item.time}</span></div>
                       <p>{item.body}</p>
-                      <div className="dashboard-comment-result"><span>{dashboardCommentStage(item)}</span>{item.llm_status === 'COMPLETED' && <span>LLM: {labelsToText(item.llm_labels ? TOXICITY_LABELS.filter((label) => item.llm_labels?.[label]) : [])}</span>}{item.llm_status === 'FAILED' && <span>{item.llm_error_code === 'LLM_NOT_CONFIGURED' ? 'Chưa cấu hình LLM' : 'LLM chưa trả kết quả'}</span>}</div>
+                      <div className="dashboard-comment-result"><span>{dashboardCommentStage(item)}</span>{item.llm_status === 'COMPLETED' && <span>LLM: {labelsToText(item.llm_labels ? TOXICITY_LABELS.filter((label) => item.llm_labels?.[label]) : [])}</span>}{item.llm_status === 'FAILED' && <span>{llmErrorMessage(item.llm_error_code)}</span>}</div>
                       {item.llm_reason && <small>Lý do LLM: {item.llm_reason}</small>}
                     </article>
                   )) : <p className="dashboard-comment-empty">Chưa có bình luận nào được gửi từ dashboard.</p>}
@@ -766,7 +828,7 @@ function App() {
                       <div className={`llm-agreement ${llmAgreesWithModel ? 'agrees' : 'differs'}`}>{llmAgreesWithModel ? 'Model và LLM đang đồng ý về nhãn.' : 'Model và LLM đang có ý kiến khác nhau.'} Moderator vẫn là người quyết định.</div>
                       {selectedCase.llm_reason && <p className="llm-reason"><strong>Lý do LLM:</strong> {selectedCase.llm_reason}</p>}
                       {selectedCase.llm_cost_usd != null && <small className="llm-cost">Chi phí lượt gọi: ${selectedCase.llm_cost_usd.toFixed(6)}</small>}
-                    </> : <p className="llm-opinion-state">{selectedCase.llm_status === 'PENDING' ? 'Đang chờ LLM trong hàng đợi.' : selectedCase.llm_status === 'PROCESSING' ? 'LLM đang kiểm tra bình luận.' : selectedCase.llm_status === 'FAILED' ? (selectedCase.llm_error_code === 'LLM_NOT_CONFIGURED' ? 'Chưa cấu hình OpenRouter. Comment vẫn được giữ để moderator xem.' : 'LLM chưa trả kết quả. Comment vẫn được giữ để moderator xem.') : selectedCase.llm_status === 'CANCELLED' ? 'Moderator đã ra quyết định trước khi LLM bắt đầu.' : selectedCase.analysis_status === 'FAILED' ? 'Model chưa chấm thành công nên không chuyển sang LLM. Cần moderator xem thủ công.' : 'Model đã giữ bình luận; đang chờ bước kiểm tra tiếp theo.'}</p>}
+                    </> : <p className="llm-opinion-state">{selectedCase.llm_status === 'PENDING' ? 'Đang chờ LLM trong hàng đợi.' : selectedCase.llm_status === 'PROCESSING' ? 'LLM đang kiểm tra bình luận.' : selectedCase.llm_status === 'FAILED' ? `${llmErrorMessage(selectedCase.llm_error_code)} Bình luận vẫn được giữ để moderator xem.` : selectedCase.llm_status === 'CANCELLED' ? 'Moderator đã ra quyết định trước khi LLM bắt đầu.' : selectedCase.analysis_status === 'FAILED' ? 'Model chưa chấm thành công nên không chuyển sang LLM. Cần moderator xem thủ công.' : 'Model đã giữ bình luận; đang chờ bước kiểm tra tiếp theo.'}</p>}
                     <p className="llm-safety-note"><ShieldCheck size={13} /> Dù hai hệ thống đồng ý hay khác nhau, bình luận vẫn cần quyết định của con người.</p>
                   </section>}
 

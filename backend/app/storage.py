@@ -20,11 +20,19 @@ DB_PATH = Path(__file__).resolve().parents[1] / "safespace.db"
 MAX_PENDING_ANALYSIS = 100
 MAX_LLM_CONCURRENCY = 2
 MAX_LLM_ATTEMPTS = 3
+MAX_LLM_FORMAT_ATTEMPTS = 2
 LLM_RETRYABLE_ERRORS = {
     "LLM_CONNECTION_ERROR",
     "LLM_RATE_LIMIT",
     "LLM_PROVIDER_ERROR",
+}
+LLM_RETRY_ONCE_ERRORS = {
+    "LLM_EMPTY_RESPONSE",
+    "LLM_INVALID_JSON",
     "LLM_INVALID_RESPONSE",
+    "LLM_PROVIDER_RESPONSE_INVALID",
+    "LLM_SCHEMA_MISMATCH",
+    "LLM_TRUNCATED_RESPONSE",
 }
 
 
@@ -86,6 +94,12 @@ class SafeSpaceStore:
                     llm_cost_usd REAL,
                     llm_error_code TEXT,
                     llm_attempts INTEGER NOT NULL DEFAULT 0,
+                    llm_generation_id TEXT,
+                    llm_provider TEXT,
+                    llm_model TEXT,
+                    llm_finish_reason TEXT,
+                    llm_prompt_tokens INTEGER,
+                    llm_completion_tokens INTEGER,
                     created_at TEXT NOT NULL
                 );
 
@@ -123,6 +137,12 @@ class SafeSpaceStore:
                 "llm_cost_usd": "REAL",
                 "llm_error_code": "TEXT",
                 "llm_attempts": "INTEGER NOT NULL DEFAULT 0",
+                "llm_generation_id": "TEXT",
+                "llm_provider": "TEXT",
+                "llm_model": "TEXT",
+                "llm_finish_reason": "TEXT",
+                "llm_prompt_tokens": "INTEGER",
+                "llm_completion_tokens": "INTEGER",
             }
             for name, declaration in migrations.items():
                 if name not in existing_columns:
@@ -452,7 +472,13 @@ class SafeSpaceStore:
             try:
                 return self.openrouter.classify(body), None
             except OpenRouterError as exc:
-                if exc.code not in LLM_RETRYABLE_ERRORS or current_attempt >= MAX_LLM_ATTEMPTS:
+                if exc.code in LLM_RETRY_ONCE_ERRORS:
+                    retry_limit = MAX_LLM_FORMAT_ATTEMPTS
+                elif exc.code in LLM_RETRYABLE_ERRORS:
+                    retry_limit = MAX_LLM_ATTEMPTS
+                else:
+                    return None, exc
+                if current_attempt >= retry_limit:
                     return None, exc
                 threading.Event().wait(min(2 ** (current_attempt - 1), 4))
                 with self._lock, self._connect() as conn:
@@ -481,15 +507,43 @@ class SafeSpaceStore:
                     """
                     UPDATE comments
                     SET llm_status = 'COMPLETED', llm_labels_json = ?, llm_reason = ?,
-                        llm_cost_usd = ?, llm_error_code = NULL
+                        llm_cost_usd = ?, llm_error_code = NULL,
+                        llm_generation_id = ?, llm_provider = ?, llm_model = ?,
+                        llm_finish_reason = ?, llm_prompt_tokens = ?, llm_completion_tokens = ?
                     WHERE comment_id = ? AND llm_status = 'PROCESSING'
                     """,
-                    (json.dumps(labels), str(result.get("reason", ""))[:160], result.get("cost_usd"), comment_id),
+                    (
+                        json.dumps(labels),
+                        str(result.get("reason", ""))[:160],
+                        result.get("cost_usd"),
+                        result.get("generation_id"),
+                        result.get("provider"),
+                        result.get("model"),
+                        result.get("finish_reason"),
+                        result.get("prompt_tokens"),
+                        result.get("completion_tokens"),
+                        comment_id,
+                    ),
                 )
             else:
                 conn.execute(
-                    "UPDATE comments SET llm_status = 'FAILED', llm_error_code = ? WHERE comment_id = ? AND llm_status = 'PROCESSING'",
-                    (error.code if error else "LLM_INTERNAL_ERROR", comment_id),
+                    """
+                    UPDATE comments
+                    SET llm_status = 'FAILED', llm_error_code = ?,
+                        llm_generation_id = ?, llm_provider = ?, llm_model = ?,
+                        llm_finish_reason = ?, llm_prompt_tokens = ?, llm_completion_tokens = ?
+                    WHERE comment_id = ? AND llm_status = 'PROCESSING'
+                    """,
+                    (
+                        error.code if error else "LLM_INTERNAL_ERROR",
+                        error.generation_id if error else None,
+                        error.provider if error else None,
+                        error.model if error else None,
+                        error.finish_reason if error else None,
+                        error.prompt_tokens if error else None,
+                        error.completion_tokens if error else None,
+                        comment_id,
+                    ),
                 )
 
     def requeue_processing_llm(self) -> None:
@@ -507,6 +561,72 @@ class SafeSpaceStore:
             pending = conn.execute("SELECT 1 FROM comments WHERE llm_status = 'PENDING' LIMIT 1").fetchone()
         if pending:
             self.llm_work_available.set()
+
+    def retry_failed_llm(self, comment_id: str) -> tuple[int, dict[str, Any]]:
+        """Queue one explicitly requested LLM retry without rerunning the model."""
+        if self.openrouter is None or not self.openrouter.configured:
+            return 503, {
+                "code": "LLM_NOT_CONFIGURED",
+                "message": "Chưa cấu hình OpenRouter. Hãy cấu hình rồi khởi động lại backend trước khi chạy lại.",
+            }
+
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                """
+                SELECT c.llm_status, c.analysis_status, c.content_status,
+                       c.flagged_labels_json, mc.decision
+                FROM comments c
+                LEFT JOIN moderation_cases mc ON mc.comment_id = c.comment_id
+                WHERE c.comment_id = ?
+                """,
+                (comment_id,),
+            ).fetchone()
+            if row is None:
+                return 404, {"code": "COMMENT_NOT_FOUND", "message": "Không tìm thấy bình luận này."}
+            if row["llm_status"] != "FAILED":
+                return 409, {
+                    "code": "LLM_RETRY_NOT_ALLOWED",
+                    "message": "Chỉ có thể chạy lại comment đang ở trạng thái LLM lỗi.",
+                }
+            if row["analysis_status"] != "COMPLETED" or row["content_status"] != "HELD" or row["decision"]:
+                return 409, {
+                    "code": "LLM_RETRY_NOT_ALLOWED",
+                    "message": "Comment đã được quyết định hoặc không còn chờ kiểm duyệt nên không thể chạy lại LLM.",
+                }
+            try:
+                flagged_labels = json.loads(row["flagged_labels_json"])
+            except (TypeError, json.JSONDecodeError):
+                flagged_labels = []
+            if not flagged_labels:
+                return 409, {
+                    "code": "LLM_RETRY_NOT_ALLOWED",
+                    "message": "Model không gắn nhãn cho comment này nên không có lượt LLM để chạy lại.",
+                }
+
+            updated = conn.execute(
+                """
+                UPDATE comments
+                SET llm_status = 'PENDING', llm_attempts = 0,
+                    llm_labels_json = NULL, llm_reason = NULL, llm_cost_usd = NULL,
+                    llm_error_code = NULL, llm_generation_id = NULL, llm_provider = NULL,
+                    llm_model = NULL, llm_finish_reason = NULL,
+                    llm_prompt_tokens = NULL, llm_completion_tokens = NULL
+                WHERE comment_id = ? AND llm_status = 'FAILED'
+                """,
+                (comment_id,),
+            )
+            if not updated.rowcount:
+                return 409, {
+                    "code": "LLM_RETRY_NOT_ALLOWED",
+                    "message": "Trạng thái comment vừa thay đổi. Hãy làm mới danh sách rồi thử lại.",
+                }
+
+        self.llm_work_available.set()
+        return 202, {
+            "comment_id": comment_id,
+            "llm_status": "PENDING",
+            "message": "Đã đưa comment vào hàng chờ để chạy lại LLM.",
+        }
 
     def _save_analysis_result(
         self,
@@ -631,6 +751,78 @@ class SafeSpaceStore:
         with self._lock, self._connect() as conn:
             row = conn.execute("SELECT COUNT(*) AS cnt FROM comments").fetchone()
         return int(row["cnt"] or 0)
+
+    def list_pipeline_comments(self, limit: int = 200, order: str = "newest") -> tuple[list[dict[str, Any]], int]:
+        order_by = {
+            "newest": "c.created_at DESC, c.comment_id DESC",
+            "oldest": "c.created_at ASC, c.comment_id ASC",
+        }.get(order)
+        if order_by is None:
+            raise ValueError(f"Thứ tự sắp xếp không hợp lệ: {order}")
+
+        safe_limit = max(1, min(int(limit), 500))
+        with self._lock, self._connect() as conn:
+            total_row = conn.execute("SELECT COUNT(*) AS cnt FROM comments").fetchone()
+            rows = conn.execute(
+                f"""
+                SELECT
+                    c.comment_id, c.video_id, c.source, c.author, c.initials,
+                    c.published_time, c.body, c.created_at,
+                    c.content_status, c.analysis_status, c.routing_reason,
+                    c.release_id, c.score_source, c.scores_json, c.flagged_labels_json,
+                    c.llm_status, c.llm_labels_json, c.llm_reason, c.llm_cost_usd,
+                    c.llm_error_code, c.llm_attempts, c.llm_generation_id, c.llm_provider,
+                    c.llm_model, c.llm_finish_reason, c.llm_prompt_tokens, c.llm_completion_tokens,
+                    mc.case_id, mc.priority, mc.review_status, mc.ui_status,
+                    mc.decision, mc.reason AS moderator_reason, mc.updated_at AS case_updated_at
+                FROM comments c
+                LEFT JOIN moderation_cases mc ON mc.comment_id = c.comment_id
+                ORDER BY {order_by}
+                LIMIT ?
+                """,
+                (safe_limit,),
+            ).fetchall()
+
+        items = [
+            {
+                "comment_id": row["comment_id"],
+                "video_id": row["video_id"],
+                "source": row["source"],
+                "author": row["author"],
+                "initials": row["initials"],
+                "published_time": row["published_time"],
+                "body": row["body"],
+                "created_at": row["created_at"],
+                "content_status": row["content_status"],
+                "analysis_status": row["analysis_status"],
+                "routing_reason": row["routing_reason"],
+                "release_id": row["release_id"],
+                "score_source": row["score_source"],
+                "scores": json.loads(row["scores_json"]),
+                "flagged_labels": json.loads(row["flagged_labels_json"]),
+                "llm_status": row["llm_status"],
+                "llm_labels": json.loads(row["llm_labels_json"]) if row["llm_labels_json"] else None,
+                "llm_reason": row["llm_reason"],
+                "llm_cost_usd": row["llm_cost_usd"],
+                "llm_error_code": row["llm_error_code"],
+                "llm_attempts": row["llm_attempts"],
+                "llm_generation_id": row["llm_generation_id"],
+                "llm_provider": row["llm_provider"],
+                "llm_model": row["llm_model"],
+                "llm_finish_reason": row["llm_finish_reason"],
+                "llm_prompt_tokens": row["llm_prompt_tokens"],
+                "llm_completion_tokens": row["llm_completion_tokens"],
+                "case_id": row["case_id"],
+                "priority": row["priority"],
+                "review_status": row["review_status"],
+                "review_ui_status": row["ui_status"],
+                "decision": row["decision"],
+                "moderator_reason": row["moderator_reason"],
+                "case_updated_at": row["case_updated_at"],
+            }
+            for row in rows
+        ]
+        return items, int(total_row["cnt"] or 0)
 
     def clear_all_comment_data(self) -> tuple[bool, dict[str, int]]:
         """Clear local test records only when model and LLM workers are idle."""

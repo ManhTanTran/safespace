@@ -1,4 +1,5 @@
 const DEFAULT_BACKEND_URL = "http://127.0.0.1:8000";
+const ALTERNATE_BACKEND_URL = "http://127.0.0.1:8001";
 const DASHBOARD_URL = "http://127.0.0.1:5173";
 
 const backendPill = document.getElementById("backend-pill");
@@ -53,15 +54,24 @@ async function checkBackendHealth() {
   try {
     const res = await fetch(`${baseUrl}/health`, { method: "GET" });
     if (res.ok) {
-      backendPill.textContent = "API Online";
-      backendPill.className = "status-pill online";
-      return true;
+      const payload = await res.json().catch(() => null);
+      if (payload?.service === "safespace-backend") {
+        backendPill.textContent = "SafeSpace Online";
+        backendPill.className = "status-pill online";
+        backendPill.title = "Đã kết nối đúng SafeSpace Backend.";
+        return true;
+      }
+      backendPill.textContent = "Sai Backend";
+      backendPill.className = "status-pill offline";
+      backendPill.title = "URL này trả lời nhưng không phải SafeSpace Backend.";
+      return false;
     }
   } catch {
     // Offline
   }
   backendPill.textContent = "API Offline";
   backendPill.className = "status-pill offline";
+  backendPill.title = "Không kết nối được SafeSpace Backend tại URL này.";
   return false;
 }
 
@@ -97,7 +107,15 @@ async function initPopup() {
   const stored = await chrome.storage.local.get(["backendUrl", "scanStats"]);
   backendUrlInput.value = stored.backendUrl || DEFAULT_BACKEND_URL;
   renderStats(stored.scanStats);
-  await checkBackendHealth();
+  let backendOnline = await checkBackendHealth();
+  if (!backendOnline && backendUrlInput.value === DEFAULT_BACKEND_URL) {
+    backendUrlInput.value = ALTERNATE_BACKEND_URL;
+    backendOnline = await checkBackendHealth();
+    if (backendOnline) {
+      await chrome.storage.local.set({ backendUrl: ALTERNATE_BACKEND_URL });
+      showBanner("Cổng 8000 đang chạy dịch vụ khác. Đã chuyển SafeSpace sang cổng 8001.", "info");
+    }
+  }
 
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   if (!tab || !tab.id || !tab.url || !tab.url.includes("youtube.com/")) {
