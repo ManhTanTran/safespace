@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Check, CircleAlert, Clock3, Inbox, MessageCircle, RotateCcw, Search, Sparkles } from 'lucide-react';
+import { LlmExplanation, type LlmEvidenceItem } from './LlmExplanation';
 
 export type PipelineComment = {
   comment_id: string;
@@ -20,6 +21,8 @@ export type PipelineComment = {
   llm_status: string;
   llm_labels: Record<string, boolean> | null;
   llm_reason: string | null;
+  llm_evidence?: LlmEvidenceItem[] | null;
+  llm_uncertainty?: string | null;
   llm_cost_usd: number | null;
   llm_error_code: string | null;
   llm_attempts: number;
@@ -92,7 +95,7 @@ export function llmErrorMessage(code?: string | null) {
     LLM_TRUNCATED_RESPONSE: 'Phản hồi bị cắt vì chạm giới hạn token.',
     LLM_REFUSAL: 'LLM từ chối chấm bình luận này.',
     LLM_INVALID_JSON: 'LLM trả về dữ liệu không phải JSON hợp lệ.',
-    LLM_SCHEMA_MISMATCH: 'LLM trả thiếu hoặc sai định dạng sáu nhãn.',
+    LLM_SCHEMA_MISMATCH: 'LLM trả thiếu nhãn hoặc sai định dạng phần giải thích.',
     LLM_PROVIDER_RESPONSE_INVALID: 'Phản hồi từ OpenRouter không đọc được.',
     LLM_STRUCTURED_OUTPUT_UNAVAILABLE: 'Model/provider chưa hỗ trợ định dạng đầu ra cần thiết.',
     LLM_CONNECTION_ERROR: 'Không kết nối được OpenRouter.',
@@ -103,7 +106,7 @@ export function llmErrorMessage(code?: string | null) {
     LLM_MODEL_NOT_FOUND: 'Không tìm thấy model đã cấu hình.',
     LLM_REQUEST_ERROR: 'OpenRouter từ chối yêu cầu; cần kiểm tra cấu hình model.',
     LLM_INTERNAL_ERROR: 'Backend gặp lỗi nội bộ khi xử lý LLM.',
-    LLM_INVALID_RESPONSE: 'Lỗi định dạng cũ: phản hồi thiếu hoặc sai cấu trúc.',
+    LLM_INVALID_RESPONSE: 'LLM trả lời không hợp lệ hoặc trích dẫn không khớp nguyên văn.',
   };
   return code ? messages[code] || `LLM chưa trả kết quả (${code}).` : 'LLM chưa trả kết quả.';
 }
@@ -156,6 +159,12 @@ export function PipelineLiveView({ backendOnline, llmConfigured, comments, total
   const modelDone = selectedComment?.analysis_status === 'COMPLETED';
   const llmDone = selectedComment?.llm_status === 'COMPLETED';
   const humanDecisionDone = Boolean(selectedComment?.decision);
+  const needsLlmExplanationUpgrade = Boolean(
+    selectedComment?.llm_status === 'COMPLETED'
+    && selectedComment.content_status === 'HELD'
+    && !selectedComment.decision
+    && (selectedComment.llm_evidence == null || selectedComment.llm_uncertainty == null),
+  );
 
   const filters: FilterKey[] = ['all', 'waiting_model', 'model_running', 'waiting_llm', 'llm_running', 'llm_failed', 'review', 'published', 'hidden', 'model_failed'];
 
@@ -211,7 +220,9 @@ export function PipelineLiveView({ backendOnline, llmConfigured, comments, total
                     <span>{selectedComment.llm_status === 'FAILED' ? <CircleAlert size={12} /> : selectedComment.llm_status === 'PROCESSING' || selectedComment.llm_status === 'PENDING' ? <Sparkles size={12} /> : llmDone ? <Check size={12} /> : <Clock3 size={12} />}</span>
                     <div>
                       <strong>{selectedComment.llm_status === 'PENDING' ? 'Đang chờ LLM' : selectedComment.llm_status === 'PROCESSING' ? 'LLM đang xem xét' : selectedComment.llm_status === 'FAILED' ? 'LLM không trả kết quả' : llmDone ? 'LLM đã đưa ý kiến' : 'LLM chưa được yêu cầu'}</strong>
-                      <small>{selectedComment.llm_status === 'FAILED' ? llmErrorMessage(selectedComment.llm_error_code) : selectedComment.llm_reason || 'LLM chỉ góp ý, không tự quyết định đăng hoặc ẩn.'}</small>
+                      <small>{selectedComment.llm_status === 'FAILED' ? llmErrorMessage(selectedComment.llm_error_code) : selectedComment.llm_status === 'COMPLETED' ? 'Xem nhãn, bằng chứng và điểm chưa chắc chắn bên dưới.' : selectedComment.llm_reason || 'LLM chỉ góp ý, không tự quyết định đăng hoặc ẩn.'}</small>
+                      {selectedComment.llm_status === 'COMPLETED' && <small className="pipeline-llm-labels">Nhãn LLM: {Object.entries(selectedComment.llm_labels ?? {}).filter(([, value]) => value).map(([label]) => labelNames[label] || label).join(', ') || 'Không có nhãn'}</small>}
+                      {selectedComment.llm_status === 'COMPLETED' && <LlmExplanation evidence={selectedComment.llm_evidence} uncertainty={selectedComment.llm_uncertainty} reason={selectedComment.llm_reason} hasPositiveLabels={Object.values(selectedComment.llm_labels ?? {}).some(Boolean)} compact />}
                       {selectedComment.llm_status === 'FAILED' && <small>{[
                         selectedComment.llm_attempts ? `Đã thử ${selectedComment.llm_attempts} lượt` : '',
                         selectedComment.llm_provider,
@@ -219,18 +230,18 @@ export function PipelineLiveView({ backendOnline, llmConfigured, comments, total
                         selectedComment.llm_finish_reason ? `Kết thúc: ${selectedComment.llm_finish_reason}` : '',
                         selectedComment.llm_generation_id ? `Mã lượt: ${selectedComment.llm_generation_id}` : '',
                       ].filter(Boolean).join(' · ')}</small>}
-                      {selectedComment.llm_status === 'FAILED' && selectedComment.content_status === 'HELD' && <div className="pipeline-llm-retry">
+                      {(selectedComment.llm_status === 'FAILED' || needsLlmExplanationUpgrade) && selectedComment.content_status === 'HELD' && <div className="pipeline-llm-retry">
                         <button
                           type="button"
-                          aria-label={`Chạy lại LLM cho comment ${selectedComment.comment_id}`}
+                          aria-label={`${needsLlmExplanationUpgrade ? 'Cập nhật giải thích LLM' : 'Chạy lại LLM'} cho comment ${selectedComment.comment_id}`}
                           disabled={!backendOnline || !llmConfigured || retryingLlmCommentId !== null}
                           title="Chạy lại bước LLM cho riêng comment này. Có thể phát sinh phí OpenRouter."
                           onClick={() => onRetryLlm(selectedComment.comment_id)}
                         >
                           <RotateCcw size={13} aria-hidden="true" />
-                          {retryingLlmCommentId === selectedComment.comment_id ? 'Đang xếp hàng…' : 'Chạy lại LLM'}
+                          {retryingLlmCommentId === selectedComment.comment_id ? 'Đang xếp hàng…' : needsLlmExplanationUpgrade ? 'Cập nhật giải thích' : 'Chạy lại LLM'}
                         </button>
-                        <small>{!backendOnline ? 'Backend chưa kết nối.' : !llmConfigured ? 'Cần cấu hình OpenRouter rồi khởi động lại backend.' : 'Chạy lại riêng bước LLM; có thể phát sinh phí OpenRouter.'}</small>
+                        <small>{!backendOnline ? 'Backend chưa kết nối.' : !llmConfigured ? 'Cần cấu hình OpenRouter rồi khởi động lại backend.' : needsLlmExplanationUpgrade ? 'Bổ sung trích dẫn và điểm chưa chắc chắn bằng định dạng mới.' : 'Chạy lại riêng bước LLM; có thể phát sinh phí OpenRouter.'}</small>
                       </div>}
                     </div>
                   </li>

@@ -9,7 +9,7 @@
 | DEC-05 | P0 | API external versioning (`/api/comments` vs `/api/v1/comments`) và internal auth | Giữ `/api/comments` đúng PDF v2.0 ở draft | Backend + Frontend | OPEN |
 | DEC-06 | P0 | State content PENDING khi ML lỗi; quyền moderator xử lý case do failure | PENDING_UNANALYZED không publish; manual-review case | Backend + QA | OPEN |
 | DEC-07 | P1 | Tải mục tiêu, latency test device, model CPU/GPU | p95≤3s là mục tiêu, không phải kết quả | ML + DevOps | OPEN |
-| DEC-08 | P1 | LLM API, quota, dữ liệu được phép truyền và retention | Chưa quyết định provider | LLM + QA | OPEN |
+| DEC-08 | P1 | Hạn mức/quota LLM, dữ liệu được phép truyền và retention | Prototype dùng OpenRouter, mặc định `openai/gpt-oss-20b`; quota và retention vẫn chưa chốt | LLM + QA | OPEN |
 | DEC-09 | P1 | Nhóm 3–5 thành viên / vai trò thực tế | Chưa gán tên, không tạo quyền repo | Leader | OPEN |
 
 **Thứ tự đề xuất:** DEC-01 repo private → DEC-02 → DEC-03 → DEC-04 → DEC-05/06. Những quyết định P1 có thể chốt đầu Sprint 2, nhưng phải xác định owner sớm.
