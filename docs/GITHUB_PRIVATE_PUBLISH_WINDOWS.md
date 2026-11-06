@@ -59,4 +59,4 @@ Nếu `git commit` yêu cầu danh tính, đặt **trên máy cục bộ**, ví 
 
 Người dùng có thể gửi lại URL của repo private để ChatGPT kiểm tra nội dung qua GitHub connector (nếu repo được cấp quyền). Không cần gửi password, PAT hoặc SSH private key.
 
-**Phạm vi hiện tại:** Đây vẫn chỉ là hợp đồng kỹ thuật + thiết kế Phase 0, chưa chứa checkpoint mô hình, ứng dụng FastAPI/React chạy thật hoặc database migrations.
+**Phạm vi hiện tại:** Repo có dashboard React, backend prototype dùng HTTP + SQLite, model chạy cục bộ và lượt xem xét LLM qua OpenRouter. Đây chưa phải cấu hình production: chưa có xác thực moderator, PostgreSQL, migration schema có phiên bản hay các service ML/LLM tách riêng. Trọng số model và dữ liệu riêng vẫn nằm ngoài Git.
