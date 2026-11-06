@@ -68,7 +68,7 @@ Do not claim to know why the separate moderation model produced its score. Expla
 For `evidence`, return up to three exact, verbatim excerpts copied from the comment. Never paraphrase or invent a quote.
 For every excerpt, list the positive labels it supports and explain briefly why that exact excerpt fits those labels.
 Use an empty evidence array if no direct excerpt supports a positive label. Do not quote the whole comment.
-Write `reason`, each evidence `explanation`, and `uncertainty` in Vietnamese. Keep each explanation concise and do not reveal hidden chain-of-thought.
+Write `reason`, each evidence `explanation`, and `uncertainty` in Vietnamese. Keep the six label keys in English as required by the JSON schema, and preserve evidence quotes exactly in their original language. Do not write the explanation in English. Keep each explanation concise and do not reveal hidden chain-of-thought.
 For `uncertainty`, state a genuine ambiguity or missing context that could change interpretation. If none is apparent, say: "Không thấy điểm chưa chắc chắn đáng kể trong nội dung hiện có."
 Do not invent a target, intent, surrounding context, or policy citation. Do not add markdown or text outside the JSON object.
 `reason` must be at most 500 characters; each evidence quote at most 200 characters; each evidence explanation at most 240 characters; and `uncertainty` at most 300 characters."""

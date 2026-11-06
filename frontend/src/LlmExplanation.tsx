@@ -5,30 +5,28 @@ export type LlmEvidenceItem = {
 };
 
 const LABEL_NAMES: Record<string, string> = {
-  toxic: 'Độc hại',
-  severe_toxic: 'Độc hại nghiêm trọng',
-  obscene: 'Tục tĩu',
-  threat: 'Đe dọa',
-  insult: 'Xúc phạm',
-  identity_hate: 'Tấn công nhóm danh tính',
+  toxic: 'Toxicity',
+  severe_toxic: 'Severe toxicity',
+  obscene: 'Obscene',
+  threat: 'Threat',
+  insult: 'Insult',
+  identity_hate: 'Identity hate',
 };
 
 export function LlmExplanation({
   evidence,
-  uncertainty,
   reason,
   hasPositiveLabels = false,
   compact = false,
 }: {
   evidence?: LlmEvidenceItem[] | null;
-  uncertainty?: string | null;
   reason?: string | null;
   hasPositiveLabels?: boolean;
   compact?: boolean;
 }) {
   const usableEvidence = evidence?.filter((item) => item.quote && item.explanation) ?? [];
-  const hasStructuredResult = evidence !== undefined && evidence !== null && uncertainty !== undefined && uncertainty !== null;
-  const hasResult = hasStructuredResult || Boolean(reason?.trim()) || Boolean(uncertainty?.trim());
+  const hasStructuredResult = evidence !== undefined && evidence !== null;
+  const hasResult = hasStructuredResult || Boolean(reason?.trim());
 
   if (!hasResult) return null;
 
@@ -58,10 +56,6 @@ export function LlmExplanation({
           </p>
         )}
         {!usableEvidence.length && reason?.trim() && <p className="llm-explanation-legacy"><strong>Lý do LLM:</strong> {reason}</p>}
-      </section>
-      <section className="llm-uncertainty" aria-label="Điểm chưa chắc chắn">
-        <strong>Điểm chưa chắc chắn</strong>
-        <p>{uncertainty?.trim() || (hasStructuredResult ? 'Không có điểm chưa chắc chắn đáng kể được nêu.' : 'Lượt LLM cũ chưa lưu ghi chú này.')}</p>
       </section>
     </div>
   );

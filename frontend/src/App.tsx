@@ -165,7 +165,7 @@ type ModelTestJob = {
 
 const TOXICITY_LABELS: ToxicityLabel[] = ['toxic', 'severe_toxic', 'obscene', 'threat', 'insult', 'identity_hate'];
 const LABEL_TITLES: Record<ToxicityLabel, string> = {
-  toxic: 'Toxicity', severe_toxic: 'Severe toxic', obscene: 'Obscene',
+  toxic: 'Toxicity', severe_toxic: 'Severe toxicity', obscene: 'Obscene',
   threat: 'Threat', insult: 'Insult', identity_hate: 'Identity hate',
 };
 
@@ -773,7 +773,7 @@ function App() {
                       <div><strong>{item.author}</strong><span>{item.time}</span></div>
                       <p>{item.body}</p>
                       <div className="dashboard-comment-result"><span>{dashboardCommentStage(item)}</span>{item.llm_status === 'COMPLETED' && <span>LLM: {labelsToText(item.llm_labels ? TOXICITY_LABELS.filter((label) => item.llm_labels?.[label]) : [])}</span>}{item.llm_status === 'FAILED' && <span>{llmErrorMessage(item.llm_error_code)}</span>}</div>
-                      <LlmExplanation evidence={item.llm_evidence} uncertainty={item.llm_uncertainty} reason={item.llm_reason} hasPositiveLabels={Boolean(item.llm_labels && Object.values(item.llm_labels).some(Boolean))} compact />
+                      <LlmExplanation evidence={item.llm_evidence} reason={item.llm_reason} hasPositiveLabels={Boolean(item.llm_labels && Object.values(item.llm_labels).some(Boolean))} compact />
                     </article>
                   )) : <p className="dashboard-comment-empty">Chưa có bình luận nào được gửi từ dashboard.</p>}
                 </div>
@@ -834,13 +834,13 @@ function App() {
                     {selectedCase.llm_status === 'COMPLETED' ? <>
                       <div className="llm-comparison-grid"><div><span>Nhãn model</span><strong>{labelsToText(selectedModelLabels)}</strong></div><div><span>Nhãn LLM</span><strong>{labelsToText(selectedLlmLabels)}</strong></div></div>
                       <div className={`llm-agreement ${llmAgreesWithModel ? 'agrees' : 'differs'}`}>{llmAgreesWithModel ? 'Model và LLM đang đồng ý về nhãn.' : 'Model và LLM đang có ý kiến khác nhau.'} Moderator vẫn là người quyết định.</div>
-                      <LlmExplanation evidence={selectedCase.llm_evidence} uncertainty={selectedCase.llm_uncertainty} reason={selectedCase.llm_reason} hasPositiveLabels={selectedLlmLabels.length > 0} />
-                      {selectedCase.content_status === 'HELD' && !selectedCase.decision && selectedCase.comment_id && (selectedCase.llm_evidence == null || selectedCase.llm_uncertainty == null) && <div className="pipeline-llm-retry">
+                      <LlmExplanation evidence={selectedCase.llm_evidence} reason={selectedCase.llm_reason} hasPositiveLabels={selectedLlmLabels.length > 0} />
+                      {selectedCase.content_status === 'HELD' && !selectedCase.decision && selectedCase.comment_id && selectedCase.llm_evidence == null && <div className="pipeline-llm-retry">
                         <button type="button" disabled={!backendOnline || !llmConfigured || retryingLlmCommentId !== null} onClick={() => void retryFailedLlm(selectedCase.comment_id!)}>
                           <Sparkles size={13} aria-hidden="true" />
                           {retryingLlmCommentId === selectedCase.comment_id ? 'Đang xếp hàng…' : 'Cập nhật giải thích LLM'}
                         </button>
-                        <small>{!backendOnline ? 'Backend chưa kết nối.' : !llmConfigured ? 'Cần cấu hình OpenRouter rồi khởi động lại backend.' : 'Chạy lại phần LLM để bổ sung trích dẫn và điểm chưa chắc chắn.'}</small>
+                        <small>{!backendOnline ? 'Backend chưa kết nối.' : !llmConfigured ? 'Cần cấu hình OpenRouter rồi khởi động lại backend.' : 'Chạy lại phần LLM để bổ sung trích dẫn bằng chứng.'}</small>
                       </div>}
                     </> : <p className="llm-opinion-state">{selectedCase.llm_status === 'PENDING' ? 'Đang chờ LLM trong hàng đợi.' : selectedCase.llm_status === 'PROCESSING' ? 'LLM đang kiểm tra bình luận.' : selectedCase.llm_status === 'FAILED' ? `${llmErrorMessage(selectedCase.llm_error_code)} Bình luận vẫn được giữ để moderator xem.` : selectedCase.llm_status === 'CANCELLED' ? 'Moderator đã ra quyết định trước khi LLM bắt đầu.' : selectedCase.analysis_status === 'FAILED' ? 'Model chưa chấm thành công nên không chuyển sang LLM. Cần moderator xem thủ công.' : 'Model đã giữ bình luận; đang chờ bước kiểm tra tiếp theo.'}</p>}
                     <p className="llm-safety-note"><ShieldCheck size={13} /> Dù hai hệ thống đồng ý hay khác nhau, bình luận vẫn cần quyết định của con người.</p>
