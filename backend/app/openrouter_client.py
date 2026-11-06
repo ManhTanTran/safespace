@@ -19,6 +19,19 @@ LABEL_ORDER = (
     "insult",
     "identity_hate",
 )
+OUTPUT_SCHEMA = {
+    "type": "object",
+    "properties": {
+        **{label: {"type": "boolean"} for label in LABEL_ORDER},
+        "reason": {
+            "type": "string",
+            "description": "A brief explanation, at most 160 characters.",
+            "maxLength": 160,
+        },
+    },
+    "required": [*LABEL_ORDER, "reason"],
+    "additionalProperties": False,
+}
 OPENROUTER_API_URL = "https://openrouter.ai/api/v1/chat/completions"
 
 SYSTEM_PROMPT = """You provide a second opinion on one social-media comment that a moderation model flagged.
@@ -43,10 +56,27 @@ Consider English and Vietnamese. Do not add markdown or text outside the JSON ob
 class OpenRouterError(RuntimeError):
     """A safe, user-facing OpenRouter failure without request secrets or comment text."""
 
-    def __init__(self, code: str, message: str) -> None:
+    def __init__(
+        self,
+        code: str,
+        message: str,
+        *,
+        generation_id: str | None = None,
+        provider: str | None = None,
+        model: str | None = None,
+        finish_reason: str | None = None,
+        prompt_tokens: int | None = None,
+        completion_tokens: int | None = None,
+    ) -> None:
         super().__init__(message)
         self.code = code
         self.message = message
+        self.generation_id = generation_id
+        self.provider = provider
+        self.model = model
+        self.finish_reason = finish_reason
+        self.prompt_tokens = prompt_tokens
+        self.completion_tokens = completion_tokens
 
 
 class OpenRouterClient:
@@ -80,8 +110,17 @@ class OpenRouterClient:
         payload = {
             "model": self.model,
             "temperature": 0,
-            "max_tokens": 220,
-            "response_format": {"type": "json_object"},
+            "max_tokens": 512,
+            "reasoning_effort": "low",
+            "provider": {"require_parameters": True},
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": {
+                    "name": "safespace_toxicity_review",
+                    "strict": True,
+                    "schema": OUTPUT_SCHEMA,
+                },
+            },
             "messages": [
                 {"role": "system", "content": SYSTEM_PROMPT},
                 {"role": "user", "content": f"Classify this comment data:\n{json.dumps({'comment': comment}, ensure_ascii=False)}"},
@@ -122,33 +161,86 @@ class OpenRouterClient:
             if exc.code >= 500:
                 raise OpenRouterError("LLM_PROVIDER_ERROR", "OpenRouter/model provider đang lỗi tạm thời.") from None
             safe_message = "OpenRouter từ chối yêu cầu."
-            if provider_message and "context" in provider_message.lower():
+            lower_message = provider_message.lower()
+            if "context" in lower_message:
                 safe_message = "Comment hoặc prompt vượt giới hạn ngữ cảnh của model."
+            elif any(term in lower_message for term in ("json_schema", "response_format", "structured output")):
+                raise OpenRouterError(
+                    "LLM_STRUCTURED_OUTPUT_UNAVAILABLE",
+                    "Model/provider hiện không hỗ trợ định dạng JSON có cấu trúc.",
+                ) from None
+            elif "parameter" in lower_message and any(term in lower_message for term in ("support", "available", "provider")):
+                raise OpenRouterError(
+                    "LLM_STRUCTURED_OUTPUT_UNAVAILABLE",
+                    "Không có provider phù hợp hỗ trợ định dạng đầu ra được yêu cầu.",
+                ) from None
             raise OpenRouterError("LLM_REQUEST_ERROR", safe_message) from None
         except (TimeoutError, URLError, OSError):
             raise OpenRouterError("LLM_CONNECTION_ERROR", "Không kết nối được OpenRouter. Kiểm tra Internet rồi thử lại.") from None
         except (UnicodeDecodeError, json.JSONDecodeError):
-            raise OpenRouterError("LLM_INVALID_RESPONSE", "OpenRouter trả về dữ liệu không hợp lệ.") from None
+            raise OpenRouterError("LLM_PROVIDER_RESPONSE_INVALID", "OpenRouter trả về phản hồi không đọc được.") from None
 
-        try:
-            content = response_data["choices"][0]["message"]["content"]
-            if isinstance(content, list):
-                content = "".join(
-                    str(part.get("text", "")) for part in content if isinstance(part, dict)
-                )
-            result = self._parse_classification(str(content))
-        except (KeyError, IndexError, TypeError, ValueError) as exc:
-            if isinstance(exc, OpenRouterError):
-                raise
-            raise OpenRouterError("LLM_INVALID_RESPONSE", "LLM không trả đủ sáu nhãn theo định dạng yêu cầu.") from None
+        if not isinstance(response_data, dict):
+            raise OpenRouterError("LLM_PROVIDER_RESPONSE_INVALID", "OpenRouter trả về phản hồi không đúng cấu trúc.")
 
         usage = response_data.get("usage", {})
+        usage = usage if isinstance(usage, dict) else {}
+        generation_id = response_data.get("id") if isinstance(response_data.get("id"), str) else None
+        provider = response_data.get("provider") or response_data.get("provider_name")
+        provider = provider if isinstance(provider, str) else None
+        response_model = response_data.get("model") if isinstance(response_data.get("model"), str) else self.model
+        response_metadata = {
+            "generation_id": generation_id,
+            "provider": provider,
+            "model": response_model,
+            "finish_reason": None,
+            "prompt_tokens": _optional_int(usage.get("prompt_tokens")),
+            "completion_tokens": _optional_int(usage.get("completion_tokens")),
+        }
+
+        choices = response_data.get("choices")
+        if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+            raise OpenRouterError("LLM_EMPTY_RESPONSE", "OpenRouter không trả về lựa chọn kết quả nào.", **response_metadata)
+
+        choice = choices[0]
+        message = choice.get("message")
+        if not isinstance(message, dict):
+            raise OpenRouterError("LLM_EMPTY_RESPONSE", "OpenRouter không trả về nội dung để kiểm tra.", **response_metadata)
+
+        finish_reason = choice.get("finish_reason") if isinstance(choice.get("finish_reason"), str) else None
+        response_metadata["finish_reason"] = finish_reason
+
+        if finish_reason == "length":
+            raise OpenRouterError("LLM_TRUNCATED_RESPONSE", "Câu trả lời LLM bị cắt do chạm giới hạn token.", **response_metadata)
+        if finish_reason == "error":
+            raise OpenRouterError("LLM_PROVIDER_ERROR", "Provider dừng xử lý trước khi tạo kết quả.", **response_metadata)
+        if finish_reason == "content_filter" or message.get("refusal"):
+            raise OpenRouterError("LLM_REFUSAL", "LLM từ chối đưa ra nhãn; moderator cần xem thủ công.", **response_metadata)
+
+        content = message.get("content")
+        if isinstance(content, list):
+            content = "".join(
+                str(part.get("text", "")) for part in content if isinstance(part, dict)
+            )
+        if not isinstance(content, str) or not content.strip():
+            raise OpenRouterError("LLM_EMPTY_RESPONSE", "LLM trả về nội dung trống.", **response_metadata)
+
+        try:
+            result = self._parse_classification(content)
+        except OpenRouterError as exc:
+            raise OpenRouterError(exc.code, exc.message, **response_metadata) from None
+
         raw_cost = usage.get("cost") if isinstance(usage, dict) else None
         try:
             cost = float(raw_cost) if raw_cost is not None else None
         except (TypeError, ValueError):
             cost = None
-        return {"labels": result["labels"], "reason": result["reason"], "cost_usd": cost}
+        return {
+            "labels": result["labels"],
+            "reason": result["reason"],
+            "cost_usd": cost,
+            **response_metadata,
+        }
 
     @staticmethod
     def _parse_classification(content: str) -> dict[str, Any]:
@@ -176,10 +268,27 @@ class OpenRouterClient:
 
         start, end = content.find("{"), content.rfind("}")
         if start < 0 or end < start:
-            raise ValueError("JSON object missing")
-        parsed = json.loads(content[start : end + 1])
+            raise OpenRouterError("LLM_INVALID_JSON", "LLM trả về nội dung không phải JSON hợp lệ.")
+        try:
+            parsed = json.loads(content[start : end + 1])
+        except json.JSONDecodeError:
+            raise OpenRouterError("LLM_INVALID_JSON", "LLM trả về nội dung không phải JSON hợp lệ.") from None
+        if not isinstance(parsed, dict):
+            raise OpenRouterError("LLM_SCHEMA_MISMATCH", "Kết quả LLM không phải một đối tượng nhãn.")
+        expected_keys = {*LABEL_ORDER, "reason"}
+        if set(parsed) != expected_keys:
+            raise OpenRouterError("LLM_SCHEMA_MISMATCH", "Kết quả LLM thiếu trường bắt buộc hoặc có trường không mong đợi.")
         raw_labels = {label: parsed[label] for label in LABEL_ORDER}
         if any(not isinstance(value, bool) for value in raw_labels.values()):
-            raise ValueError("Labels must be booleans")
-        reason = str(parsed.get("reason", ""))[:160]
+            raise OpenRouterError("LLM_SCHEMA_MISMATCH", "Sáu nhãn LLM phải là true hoặc false.")
+        if not isinstance(parsed["reason"], str):
+            raise OpenRouterError("LLM_SCHEMA_MISMATCH", "Lý do LLM phải là chuỗi văn bản.")
+        reason = parsed["reason"][:160]
         return {"labels": raw_labels, "reason": reason}
+
+
+def _optional_int(value: Any) -> int | None:
+    try:
+        return int(value) if value is not None else None
+    except (TypeError, ValueError):
+        return None

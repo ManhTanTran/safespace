@@ -9,7 +9,7 @@ import os
 import re
 import threading
 from typing import Any
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 from .local_env import load_local_env
 
@@ -154,6 +154,23 @@ class SafeSpaceRequestHandler(BaseHTTPRequestHandler):
             self._send_json(200, {"items": STORE.list_dashboard_comments(limit=10)})
             return
 
+        if path == "/api/pipeline/comments":
+            order = query.get("order", ["newest"])[0]
+            if order not in {"oldest", "newest"}:
+                self._send_json(
+                    422,
+                    {"code": "INVALID_SORT_ORDER", "message": "order chỉ nhận oldest hoặc newest."},
+                )
+                return
+            try:
+                limit = int(query.get("limit", ["200"])[0])
+            except ValueError:
+                self._send_json(422, {"code": "INVALID_LIMIT", "message": "limit phải là số nguyên."})
+                return
+            items, total_count = STORE.list_pipeline_comments(limit=limit, order=order)
+            self._send_json(200, {"items": items, "total_count": total_count})
+            return
+
         match_model_test = re.fullmatch(r"/api/model-tests/([a-f0-9]{32})", path)
         if match_model_test:
             job = get_model_test(match_model_test.group(1))
@@ -172,6 +189,12 @@ class SafeSpaceRequestHandler(BaseHTTPRequestHandler):
         body = self._read_json_body()
         if body is None:
             self._send_json(422, {"code": "INVALID_JSON", "message": "Request body must be a JSON object."})
+            return
+
+        match_llm_retry = re.fullmatch(r"/api/pipeline/comments/([^/]+)/retry-llm", path)
+        if match_llm_retry:
+            status, response_payload = STORE.retry_failed_llm(unquote(match_llm_retry.group(1)))
+            self._send_json(status, response_payload)
             return
 
         if path == "/api/comments":
