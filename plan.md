@@ -1,6 +1,6 @@
 # Kế hoạch đánh giá model trên Jigsaw Toxic Comment
 
-**Cập nhật:** 15/11/2026
+**Cập nhật:** 18/11/2026
 **Mục tiêu:** chọn model sáu nhãn tốt nhất cho SafeSpace bằng benchmark có thể lặp lại; đo riêng lợi ích của LLM trong luồng `model → LLM`.
 
 ## 1. Kết quả đang có
@@ -91,6 +91,23 @@ Không dùng Accuracy hoặc Micro-F1 đơn lẻ để chọn model: phần lớ
 - Notebook Kaggle pilot tốc độ từng model trên GPU phiên hiện tại, lưu dự đoán/metric sau từng fold và dừng an toàn trước ngân sách 10,5 giờ. Kaggle ghi giới hạn phiên CPU/GPU là 12 giờ; tổng thời gian thực tế phụ thuộc GPU được cấp và cần lấy từ pilot.
 - Khối lượng lý thuyết của ba model là khoảng 13,3 lần một lượt fine-tune hai epoch hiện tại cho một model (3 model × 5 fold × 80% dữ liệu mỗi fold). Chưa có log runtime gốc đủ tin cậy để đổi tỷ lệ này thành số giờ tuyệt đối.
 - So sánh điểm K-fold với điểm test trước đây theo hai nhóm riêng; chỉ mở tập test khóa riêng một lần sau khi chọn model.
+
+## 9. Kịch bản train/test đã chốt cho lần chạy tiếp theo
+
+Mục tiêu là lấy kết quả của **cùng bốn model trên cùng phần test có nhãn**, sau đó dùng một mẫu cố định từ test để so thêm hai LLM:
+
+| Model | Việc chạy | Artifact mong muốn |
+|---|---|---|
+| DeBERTa-v3-base | Fine-tune trên toàn bộ dòng train đủ sáu nhãn; seed 42, 2 epoch, max length 256, learning rate `2e-5`, batch 8, gradient accumulation 2 | Checkpoint + tokenizer + metadata; metrics và dự đoán test |
+| RoBERTa-base | Cùng dữ liệu và cấu hình | Checkpoint + tokenizer + metadata; metrics và dự đoán test |
+| HateBERT | Cùng dữ liệu và cấu hình | Checkpoint + tokenizer + metadata; metrics và dự đoán test |
+| Detoxify Original | Chạy checkpoint public làm baseline, không fine-tune lại | Metrics và dự đoán test; giữ nguồn checkpoint public |
+
+Notebook: `notebooks/kaggle_jigsaw_final_train_export.ipynb`. Dữ liệu Kaggle có thể được mount dưới dạng `.csv.zip`; notebook cần đọc được cả hai dạng. Ghép `test.csv` với `test_labels.csv` theo `id`, chỉ tính metric trên dòng có đủ sáu nhãn `0/1`, bỏ dòng `-1`; dùng threshold cố định 0,5 và không tối ưu threshold trên test. Báo cáo Macro ROC-AUC (metric chính), Macro-F1, Micro-F1, Macro AP, exact match và metric theo nhãn.
+
+Để đánh giá hai LLM sau, notebook tạo `llm_test_sample_1000.csv`: cùng 1.000 ID test đủ nhãn, được chọn cố định với seed 42 và có nội dung comment cùng nhãn thật. Ghép dự đoán LLM và bốn model ML bằng `id`; không dùng mẫu này để fine-tune hoặc chọn ngưỡng.
+
+**Lưu ý về “4 checkpoint”:** ba model transformer tạo checkpoint mới để tải về. Detoxify Original đã có checkpoint public, nên lần chạy này xuất kết quả baseline của nó thay vì fine-tune và đóng gói lại trọng số đó. Artifact weights, dataset và API key không commit vào Git; Git chỉ lưu notebook và định hướng chạy.
 
 ## Tài liệu tham khảo
 
