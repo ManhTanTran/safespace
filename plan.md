@@ -103,11 +103,11 @@ Mục tiêu là lấy kết quả của **cùng bốn model trên cùng phần t
 | HateBERT | Cùng dữ liệu và cấu hình | Checkpoint + tokenizer + metadata; metrics và dự đoán test |
 | Detoxify Original | Chạy checkpoint public làm baseline, không fine-tune lại | Metrics và dự đoán test; giữ nguồn checkpoint public |
 
-Notebook: `notebooks/kaggle_jigsaw_final_train_export.ipynb`. Dữ liệu Kaggle có thể được mount dưới dạng `.csv.zip`; notebook cần đọc được cả hai dạng. Ghép `test.csv` với `test_labels.csv` theo `id`, chỉ tính metric trên dòng có đủ sáu nhãn `0/1`, bỏ dòng `-1`; dùng threshold cố định 0,5 và không tối ưu threshold trên test. Báo cáo Macro ROC-AUC (metric chính), Macro-F1, Micro-F1, Macro AP, exact match và metric theo nhãn.
+Kết quả chạy `results (5).zip` đã xác nhận dữ liệu có thể vào dạng `.csv.zip`: ghép `test.csv` với `test_labels.csv` theo `id`, giữ 63.978 dòng đủ sáu nhãn `0/1`, bỏ dòng `-1`. Dùng threshold cố định 0,5, không tối ưu threshold trên test. Báo cáo Macro ROC-AUC (metric chính), Macro-F1, Micro-F1, Macro AP, exact match và metric theo nhãn. Bảng đầy đủ ở `kết quả.md`, mục 8.
 
-Để đánh giá hai LLM sau, notebook tạo `llm_test_sample_1000.csv`: cùng 1.000 ID test đủ nhãn, được chọn cố định với seed 42 và có nội dung comment cùng nhãn thật. Ghép dự đoán LLM và bốn model ML bằng `id`; không dùng mẫu này để fine-tune hoặc chọn ngưỡng.
+Để đánh giá hai LLM sau, lượt chạy đã tạo `llm_test_sample_1000.csv`: cùng 1.000 ID test đủ nhãn, chọn cố định với seed 42, có nội dung comment và nhãn thật. Ghép dự đoán LLM và bốn model ML bằng `id`; không dùng mẫu này để fine-tune hoặc chọn ngưỡng.
 
-**Lưu ý về “4 checkpoint”:** ba model transformer tạo checkpoint mới để tải về. Detoxify Original đã có checkpoint public, nên lần chạy này xuất kết quả baseline của nó thay vì fine-tune và đóng gói lại trọng số đó. Artifact weights, dataset và API key không commit vào Git; Git chỉ lưu notebook và định hướng chạy.
+**Lưu ý về “4 checkpoint”:** ba model transformer tạo checkpoint mới để tải về. Detoxify Original đã có checkpoint public, nên lần chạy này xuất kết quả baseline của nó thay vì fine-tune và đóng gói lại trọng số đó. Checkpoint weights, dataset và API key không commit vào Git; Git lưu định hướng và bảng kết quả tổng hợp.
 
 ## Tài liệu tham khảo
 
@@ -129,8 +129,9 @@ Notebook: `notebooks/kaggle_jigsaw_final_train_export.ipynb`. Dữ liệu Kaggle
 - [x] Tạo notebook Kaggle chạy từng model một; cần chạy trên Kaggle để xác nhận runtime và dữ liệu.
 - [x] Tạo notebook độc lập cho DeBERTa, RoBERTa, ModernBERT, HateBERT và Detoxify Original; cần chạy trên Kaggle để xác nhận runtime.
 - [x] Tạo notebook K-fold 5 lượt cho HateBERT, RoBERTa và DeBERTa, có pilot thời gian và lưu kết quả theo fold; cần chạy trên Kaggle để nhận ước lượng thực tế.
-- [ ] Xác minh dataset ZIP, số dòng sau join/loại `-1` và nguồn số liệu Detoxify hiện tại.
+- [x] Xác minh dataset ZIP, số dòng sau join/loại `-1`: 63.978 dòng test đủ nhãn trong results (5).zip.
 - [ ] Bổ sung evaluator score-based: ROC-AUC, AP và Micro-F1.
-- [ ] Chạy lại hai baseline trên cùng tập test.
-- [ ] Đánh giá DeBERTa-v3-base, RoBERTa-base và ModernBERT-base.
-- [ ] Đo GPT-OSS-20B hybrid sau pilot và ước tính chi phí.
+- [x] Chạy Detoxify Original và các transformer trên cùng tập test trong results (5).zip; DistilBERT chưa nằm trong lượt chạy này.
+- [x] Đánh giá DeBERTa-v3-base, RoBERTa-base và HateBERT trên test; ModernBERT chưa chạy.
+- [ ] Chạy GPT-OSS-20B và LLM thứ hai trên mẫu test 1.000 ID đã khóa; so sánh theo cùng ID.
+- [ ] Đo model + LLM hybrid và ước tính chi phí.

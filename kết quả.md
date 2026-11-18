@@ -1,6 +1,6 @@
 # Tổng hợp kết quả benchmark Jigsaw
 
-**Cập nhật:** 16/11/2026
+**Cập nhật:** 18/11/2026
 **Mục đích:** lưu lại kết quả đã chạy để so sánh model về sau.
 **Phạm vi:** model phân loại bình luận Jigsaw; kết quả model-only, chưa tính LLM/hybrid.
 
@@ -88,8 +88,10 @@ Detoxify trong bảng cũ có điểm khác đáng kể so với lượt chạy 
 | Model | Trạng thái |
 |---|---|
 | ModernBERT-base | Có notebook; chưa có ZIP kết quả trong các file đã kiểm tra. |
-| Mô hình đơn tái lập từ đội hạng 3 (BiLSTM → BiGRU) | Có notebook; chưa có ZIP kết quả trong các file đã kiểm tra. |
-| GPT-OSS-20B / model + LLM | Không nằm trong benchmark model-only này; chưa có bộ metric tương đương được tổng hợp tại đây. |
+| Mô hình đơn dựa trên ý tưởng đội hạng 3 (BiLSTM → BiGRU) | Có notebook; chưa có ZIP kết quả trong các file đã kiểm tra. |
+| GPT-OSS-20B / GPT-4o-mini / Qwen3-32B | Có pilot validation ở mục 7; results (5).zip đã tạo mẫu 1.000 ID từ test cho lần chấm LLM tiếp theo, nhưng LLM chưa chạy trên mẫu test này. |
+
+Write-up chính thức của đội hạng 3 mô tả giải pháp cấp đội; notebook hiện có chỉ thực nghiệm một model đơn của thành viên, không phải toàn bộ ensemble. Điểm 0,98805 là leaderboard của đội; điểm single-model 0,9869 được báo cáo trong [tổng kết của thành viên đội](https://sijunhe.github.io/2018/05/01/kaggle-toxic-comment.html). Đây là số lịch sử trên leaderboard Kaggle, không phải kết quả của SafeSpace trên tập test 63.978 dòng. Nguồn đội: [write-up hạng 3](https://www.kaggle.com/competitions/jigsaw-toxic-comment-classification-challenge/writeups/adversarial-autoencoder-3rd-place-solution-overview).
 
 ## 6. Nguồn và cách tái lập
 
@@ -103,3 +105,53 @@ Detoxify trong bảng cũ có điểm khác đáng kể so với lượt chạy 
 | DistilBERT và số Detoxify cũ | Bảng kết quả người dùng gửi trước đó; protocol chưa xác minh |
 
 Các ZIP kết quả và dataset không được đưa vào Git. Bảng chính dùng giá trị từ summary.json và per_label_metrics.csv; tỷ lệ phần trăm được làm tròn hai chữ số. Muốn tái lập lượt benchmark một lần, dùng seed 42, đúng checkpoint, cùng dataset/split, max length 256 và cùng cấu hình notebook.
+
+## 7. Pilot so sánh LLM trên 1.000 comment validation
+
+Ba LLM được chấm trên **cùng 1.000 ID** lấy từ validation của `train.csv`; nhãn và ngưỡng 0,5 được giữ cố định. GPT-OSS-20B và GPT-4o-mini dùng prompt `jigsaw-llm-only-v1`; Qwen3-32B dùng cùng hướng dẫn phân loại nhưng thêm `/no_think` để giảm suy luận dài. Đây là pilot riêng, không thay thế kết quả full test ở mục 1.
+
+| LLM | Macro-F1 @ 0,5 | Micro-F1 @ 0,5 | Macro ROC-AUC | Macro AP | Exact match @ 0,5 | Chi phí / 1.000 comment |
+|---|---:|---:|---:|---:|---:|---:|
+| GPT-OSS-20B | 46,16% | 55,65% | 89,31% | 36,47% | **84,10%** | **$0,0327** |
+| GPT-4o-mini | 45,75% | 55,54% | **95,13%** | **55,65%** | 80,80% | $0,1521 |
+| Qwen3-32B (`/no_think`) | **46,35%** | **56,70%** | 94,92% | 50,61% | 83,00% | $0,1158 |
+
+### Nhận xét
+
+- Qwen3-32B có F1 cao nhất ở ngưỡng 0,5, nhưng hơn GPT-OSS-20B rất ít về Macro-F1 (**0,19 điểm phần trăm**) và hơn 1,05 điểm phần trăm về Micro-F1.
+- GPT-4o-mini có ROC-AUC và AP cao nhất; tức là điểm số xếp hạng của nó phân biệt lớp tốt hơn, dù F1 tại ngưỡng 0,5 không cao hơn.
+- Trên pilot này, Qwen3-32B tốn khoảng 3,5 lần GPT-OSS-20B và ít hơn GPT-4o-mini. Chênh lệch metric còn nhỏ nên chưa đủ để kết luận model nào tốt hơn trên tập test cuối.
+- Kết quả gốc được lưu tại `D:\Downloads\jigsaw_llm_pilot_qwen3_1000\comparison_1000.json`, `comparison_by_label_1000.csv` và các file dự đoán/checkpoint cùng thư mục.
+
+
+## 8. Full-train fine-tune và đánh giá test — results (5).zip
+
+Lượt chạy Kaggle mới dùng seed **42**, **2 epoch**, threshold **0,5**, train trên 159.571 comment đủ sáu nhãn, rồi đánh giá trên cùng **63.978** dòng test có đủ nhãn. DeBERTa, RoBERTa và HateBERT được fine-tune; Detoxify Original là baseline với trọng số public. Các số dưới đây là lượt chạy full-train nên được giữ riêng với mục 1, nơi transformer train trên 143.613 dòng và có validation.
+
+| Model | Macro ROC-AUC | Macro-F1 @ 0,5 | Micro-F1 @ 0,5 | Macro AP | Micro AP | Exact match @ 0,5 |
+|---|---:|---:|---:|---:|---:|---:|
+| HateBERT | **98,70%** | **63,35%** | **68,79%** | **69,83%** | **77,68%** | **87,52%** |
+| Detoxify Original | 98,63% | 61,01% | 67,14% | 67,09% | 76,37% | 87,28% |
+| RoBERTa-base | 98,50% | 61,75% | 67,82% | 68,29% | 76,54% | 87,30% |
+| DeBERTa-v3-base | 98,40% | 55,45% | 67,07% | 62,64% | 75,69% | 86,70% |
+
+**Kết quả hiện tại:** HateBERT dẫn đầu ở metric chính Macro ROC-AUC và cũng có Macro-F1, Micro-F1, Macro AP, Micro AP và Exact match cao nhất trong lượt này. Detoxify vẫn là baseline mạnh; khoảng cách ROC-AUC so với HateBERT chỉ 0,07 điểm phần trăm. Khoảng cách ROC-AUC giữa HateBERT và Detoxify chỉ 0,07 điểm phần trăm, nên nên giữ Detoxify làm baseline và xác minh sai số theo nhiều seed nếu cần khẳng định mức cải thiện.
+
+### F1 từng nhãn ở ngưỡng 0,5
+
+| Nhãn | DeBERTa | RoBERTa | HateBERT | Detoxify Original |
+|---|---:|---:|---:|---:|
+| toxic | 66,77% | 67,40% | **68,04%** | 67,75% |
+| severe_toxic | 42,69% | 42,73% | 42,66% | **44,91%** |
+| obscene | 69,71% | 69,40% | **71,10%** | 68,22% |
+| threat | 23,62% | 55,79% | **61,67%** | 53,07% |
+| insult | 70,01% | 71,03% | **71,83%** | 69,20% |
+| identity_hate | 59,88% | 64,16% | **64,78%** | 62,93% |
+
+### Thời gian và artifact
+
+- Train DeBERTa: 12.234,5 giây; RoBERTa: 9.065,1 giây; HateBERT: 8.814,5 giây. Tổng thời gian train transformer khoảng **8 giờ 22 phút**.
+- Dự đoán test cho ba transformer tổng cộng khoảng **32 phút 41 giây**; chưa gồm thời gian Detoxify và tải/đóng gói.
+- ZIP tạo ra ba checkpoint transformer, metrics, dự đoán từng dòng và `llm_test_sample_1000.csv`. File sample có 1.000 ID test duy nhất, comment và nhãn thật để chấm hai LLM trên cùng mẫu sau này.
+- File gốc `D:\Downloads
+esults (5).zip` không được đưa vào Git vì chứa trọng số model lớn; chỉ lưu bảng tổng hợp này.
