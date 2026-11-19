@@ -77,6 +77,7 @@ class SafeSpaceStore:
                     video_id TEXT NOT NULL,
                     source TEXT NOT NULL,
                     author TEXT NOT NULL,
+                    author_user_id TEXT,
                     initials TEXT NOT NULL,
                     published_time TEXT NOT NULL,
                     body TEXT NOT NULL,
@@ -92,6 +93,7 @@ class SafeSpaceStore:
                     llm_labels_json TEXT,
                     llm_reason TEXT,
                     llm_evidence_json TEXT,
+                    llm_moderator_checks_json TEXT,
                     llm_uncertainty TEXT,
                     llm_cost_usd REAL,
                     llm_error_code TEXT,
@@ -114,6 +116,7 @@ class SafeSpaceStore:
                     reason TEXT NOT NULL,
                     context TEXT NOT NULL,
                     decision TEXT,
+                    decision_explanation TEXT NOT NULL DEFAULT '',
                     row_version INTEGER NOT NULL DEFAULT 1,
                     updated_at TEXT NOT NULL,
                     FOREIGN KEY (comment_id) REFERENCES comments(comment_id)
@@ -124,6 +127,7 @@ class SafeSpaceStore:
                     case_id TEXT NOT NULL,
                     action TEXT NOT NULL,
                     reason TEXT NOT NULL,
+                    explanation TEXT NOT NULL DEFAULT '',
                     actor_id TEXT NOT NULL,
                     created_at TEXT NOT NULL
                 );
@@ -133,10 +137,12 @@ class SafeSpaceStore:
                 row["name"] for row in conn.execute("PRAGMA table_info(comments)").fetchall()
             }
             migrations = {
+                "author_user_id": "TEXT",
                 "llm_status": "TEXT NOT NULL DEFAULT 'NOT_REQUESTED'",
                 "llm_labels_json": "TEXT",
                 "llm_reason": "TEXT",
                 "llm_evidence_json": "TEXT",
+                "llm_moderator_checks_json": "TEXT",
                 "llm_uncertainty": "TEXT",
                 "llm_cost_usd": "REAL",
                 "llm_error_code": "TEXT",
@@ -151,6 +157,17 @@ class SafeSpaceStore:
             for name, declaration in migrations.items():
                 if name not in existing_columns:
                     conn.execute(f"ALTER TABLE comments ADD COLUMN {name} {declaration}")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_comments_author_user_id ON comments(author_user_id)")
+            case_columns = {
+                row["name"] for row in conn.execute("PRAGMA table_info(moderation_cases)").fetchall()
+            }
+            if "decision_explanation" not in case_columns:
+                conn.execute("ALTER TABLE moderation_cases ADD COLUMN decision_explanation TEXT NOT NULL DEFAULT ''")
+            decision_columns = {
+                row["name"] for row in conn.execute("PRAGMA table_info(moderation_decisions)").fetchall()
+            }
+            if "explanation" not in decision_columns:
+                conn.execute("ALTER TABLE moderation_decisions ADD COLUMN explanation TEXT NOT NULL DEFAULT ''")
 
     def _recover_interrupted_analyses(self) -> None:
         """Return jobs claimed by a previous, interrupted server process to the queue."""
@@ -212,6 +229,7 @@ class SafeSpaceStore:
         idempotency_key: str,
         body: str,
         author: str = "YouTube User",
+        author_user_id: str | None = None,
         source: str = "YouTube Video",
         video_id: str = "unknown",
         time_label: str = "Recently",
@@ -232,6 +250,15 @@ class SafeSpaceStore:
             ).fetchone()
 
             if existing is not None:
+                if author_user_id and existing["author_user_id"] != author_user_id:
+                    return (
+                        409,
+                        {
+                            "code": "IDEMPOTENCY_CONFLICT",
+                            "message": "Idempotency-Key đã được dùng cho một bình luận khác.",
+                        },
+                        False,
+                    )
                 if existing["payload_hash"] != payload_hash:
                     return (
                         409,
@@ -256,7 +283,7 @@ class SafeSpaceStore:
                         "llm_labels": json.loads(existing["llm_labels_json"]) if existing["llm_labels_json"] else None,
                         "llm_reason": existing["llm_reason"],
                         "llm_evidence": json.loads(existing["llm_evidence_json"]) if existing["llm_evidence_json"] else None,
-                        "llm_uncertainty": existing["llm_uncertainty"],
+                        "llm_moderator_checks": json.loads(existing["llm_moderator_checks_json"]) if existing["llm_moderator_checks_json"] else None,
                         "llm_cost_usd": existing["llm_cost_usd"],
                         "llm_error_code": existing["llm_error_code"],
                         "llm_attempts": existing["llm_attempts"],
@@ -294,11 +321,11 @@ class SafeSpaceStore:
                 """
                 INSERT INTO comments (
                     comment_id, idempotency_key, payload_hash, video_id, source,
-                    author, initials, published_time, body, content_status,
+                    author, author_user_id, initials, published_time, body, content_status,
                     analysis_status, content_version, routing_reason, release_id,
                     score_source, scores_json, flagged_labels_json,
                     llm_status, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     comment_id,
@@ -307,6 +334,7 @@ class SafeSpaceStore:
                     video_id or "unknown",
                     source or "YouTube Video",
                     author or "YouTube User",
+                    author_user_id,
                     initials,
                     time_label or "Recently",
                     clean_body,
@@ -513,7 +541,7 @@ class SafeSpaceStore:
                     """
                     UPDATE comments
                     SET llm_status = 'COMPLETED', llm_labels_json = ?, llm_reason = ?,
-                        llm_evidence_json = ?, llm_uncertainty = ?,
+                        llm_evidence_json = ?, llm_moderator_checks_json = ?, llm_uncertainty = NULL,
                         llm_cost_usd = ?, llm_error_code = NULL,
                         llm_generation_id = ?, llm_provider = ?, llm_model = ?,
                         llm_finish_reason = ?, llm_prompt_tokens = ?, llm_completion_tokens = ?
@@ -521,9 +549,9 @@ class SafeSpaceStore:
                     """,
                     (
                         json.dumps(labels),
-                        str(result.get("reason", ""))[:500],
+                        str(result.get("reason", ""))[:800],
                         json.dumps(result.get("evidence", []), ensure_ascii=False),
-                        str(result.get("uncertainty", ""))[:300],
+                        json.dumps(result.get("moderator_checks", []), ensure_ascii=False),
                         result.get("cost_usd"),
                         result.get("generation_id"),
                         result.get("provider"),
@@ -582,7 +610,7 @@ class SafeSpaceStore:
         with self._lock, self._connect() as conn:
             row = conn.execute(
                 """
-                SELECT c.llm_status, c.llm_evidence_json, c.llm_uncertainty,
+                SELECT c.llm_status, c.llm_evidence_json, c.llm_moderator_checks_json,
                        c.analysis_status, c.content_status,
                        c.flagged_labels_json, mc.decision
                 FROM comments c
@@ -595,7 +623,7 @@ class SafeSpaceStore:
                 return 404, {"code": "COMMENT_NOT_FOUND", "message": "Không tìm thấy bình luận này."}
             is_legacy_result = (
                 row["llm_status"] == "COMPLETED"
-                and (row["llm_evidence_json"] is None or row["llm_uncertainty"] is None)
+                and (row["llm_evidence_json"] is None or row["llm_moderator_checks_json"] is None)
             )
             if row["llm_status"] != "FAILED" and not is_legacy_result:
                 return 409, {
@@ -622,13 +650,13 @@ class SafeSpaceStore:
                 UPDATE comments
                 SET llm_status = 'PENDING', llm_attempts = 0,
                     llm_labels_json = NULL, llm_reason = NULL, llm_evidence_json = NULL,
-                    llm_uncertainty = NULL, llm_cost_usd = NULL,
+                    llm_moderator_checks_json = NULL, llm_uncertainty = NULL, llm_cost_usd = NULL,
                     llm_error_code = NULL, llm_generation_id = NULL, llm_provider = NULL,
                     llm_model = NULL, llm_finish_reason = NULL,
                     llm_prompt_tokens = NULL, llm_completion_tokens = NULL
                 WHERE comment_id = ? AND (
                     llm_status = 'FAILED'
-                    OR (llm_status = 'COMPLETED' AND (llm_evidence_json IS NULL OR llm_uncertainty IS NULL))
+                    OR (llm_status = 'COMPLETED' AND (llm_evidence_json IS NULL OR llm_moderator_checks_json IS NULL))
                 )
                 """,
                 (comment_id,),
@@ -789,7 +817,8 @@ class SafeSpaceStore:
                     c.content_status, c.analysis_status, c.routing_reason,
                     c.release_id, c.score_source, c.scores_json, c.flagged_labels_json,
                     c.llm_status, c.llm_labels_json, c.llm_reason, c.llm_evidence_json,
-                    c.llm_uncertainty, c.llm_cost_usd,
+                    c.llm_moderator_checks_json,
+                    c.llm_cost_usd,
                     c.llm_error_code, c.llm_attempts, c.llm_generation_id, c.llm_provider,
                     c.llm_model, c.llm_finish_reason, c.llm_prompt_tokens, c.llm_completion_tokens,
                     mc.case_id, mc.priority, mc.review_status, mc.ui_status,
@@ -823,7 +852,7 @@ class SafeSpaceStore:
                 "llm_labels": json.loads(row["llm_labels_json"]) if row["llm_labels_json"] else None,
                 "llm_reason": row["llm_reason"],
                 "llm_evidence": json.loads(row["llm_evidence_json"]) if row["llm_evidence_json"] else None,
-                "llm_uncertainty": row["llm_uncertainty"],
+                "llm_moderator_checks": json.loads(row["llm_moderator_checks_json"]) if row["llm_moderator_checks_json"] else None,
                 "llm_cost_usd": row["llm_cost_usd"],
                 "llm_error_code": row["llm_error_code"],
                 "llm_attempts": row["llm_attempts"],
@@ -844,6 +873,82 @@ class SafeSpaceStore:
             for row in rows
         ]
         return items, int(total_row["cnt"] or 0)
+
+    def list_author_comments(self, user_id: str) -> list[dict[str, Any]]:
+        """Return only comments linked to this author account, with current pipeline status."""
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT
+                    c.comment_id, c.video_id, c.source, c.author, c.body, c.created_at,
+                    c.content_status, c.analysis_status, c.routing_reason,
+                    c.score_source, c.release_id, c.flagged_labels_json,
+                    c.llm_status, c.llm_labels_json, c.llm_reason,
+                    c.llm_evidence_json, c.llm_error_code,
+                    mc.review_status, mc.decision, mc.decision_explanation, mc.reason AS moderator_reason,
+                    mc.updated_at AS reviewed_at
+                FROM comments c
+                LEFT JOIN moderation_cases mc ON mc.comment_id = c.comment_id
+                WHERE c.author_user_id = ?
+                ORDER BY c.created_at DESC
+                """,
+                (user_id,),
+            ).fetchall()
+
+        items: list[dict[str, Any]] = []
+        for row in rows:
+            is_decided = row["review_status"] == "RESOLVED" or row["content_status"] in {"PUBLISHED", "HIDDEN"}
+            if is_decided:
+                if row["decision"] in {"Hidden", "HIDE"} or row["content_status"] == "HIDDEN":
+                    status_key, status_label = "HIDDEN", "Đã ẩn"
+                else:
+                    status_key, status_label = "PUBLISHED", "Đã đăng"
+                bucket = "processed"
+            elif row["analysis_status"] == "PENDING":
+                status_key, status_label, bucket = "WAITING_MODEL", "Đang chờ model", "pending"
+            elif row["analysis_status"] == "PROCESSING":
+                status_key, status_label, bucket = "MODEL_PROCESSING", "Model đang kiểm tra", "pending"
+            elif row["analysis_status"] == "FAILED":
+                status_key, status_label, bucket = "MODEL_FAILED", "Cần moderator xem xét", "pending"
+            elif row["content_status"] == "HELD":
+                if row["llm_status"] in {"PENDING", "PROCESSING"}:
+                    status_key = "LLM_PROCESSING" if row["llm_status"] == "PROCESSING" else "WAITING_LLM"
+                    status_label = "LLM đang kiểm tra" if row["llm_status"] == "PROCESSING" else "Đang chờ LLM"
+                else:
+                    status_key, status_label = "WAITING_MODERATOR", "Đang chờ moderator"
+                bucket = "pending"
+            else:
+                status_key, status_label, bucket = "WAITING_MODEL", "Đang chờ xử lý", "pending"
+
+            items.append(
+                {
+                    "comment_id": row["comment_id"],
+                    "video_id": row["video_id"],
+                    "source": row["source"],
+                    "author": row["author"],
+                    "body": row["body"],
+                    "created_at": row["created_at"],
+                    "content_status": row["content_status"],
+                    "analysis_status": row["analysis_status"],
+                    "routing_reason": row["routing_reason"],
+                    "score_source": row["score_source"],
+                    "release_id": row["release_id"],
+                    "model_labels": json.loads(row["flagged_labels_json"]),
+                    "llm_status": row["llm_status"],
+                    "llm_labels": json.loads(row["llm_labels_json"]) if row["llm_labels_json"] else None,
+                    "llm_reason": row["llm_reason"],
+                    "llm_evidence": json.loads(row["llm_evidence_json"]) if row["llm_evidence_json"] else None,
+                    "llm_error_code": row["llm_error_code"],
+                    "moderator_decision": row["decision"],
+                    "moderator_reason": row["moderator_reason"],
+                    "decision_explanation": row["decision_explanation"],
+                    "reviewed_at": row["reviewed_at"],
+                    "status_key": status_key,
+                    "status_label": status_label,
+                    "bucket": bucket,
+                }
+            )
+        return items
 
     def clear_all_comment_data(self) -> tuple[bool, dict[str, int]]:
         """Clear local test records only when model and LLM workers are idle."""
@@ -896,6 +1001,7 @@ class SafeSpaceStore:
                     mc.reason,
                     mc.context,
                     mc.decision,
+                    mc.decision_explanation,
                     mc.row_version,
                     mc.updated_at,
                     c.video_id,
@@ -913,7 +1019,7 @@ class SafeSpaceStore:
                     c.llm_labels_json,
                     c.llm_reason,
                     c.llm_evidence_json,
-                    c.llm_uncertainty,
+                    c.llm_moderator_checks_json,
                     c.llm_cost_usd,
                     c.llm_error_code,
                     c.created_at
@@ -951,6 +1057,7 @@ class SafeSpaceStore:
                     "content_status": r["content_status"],
                     "review_status": r["review_status"],
                     "reason": r["reason"],
+                    "decision_explanation": r["decision_explanation"],
                     "signals": ui_signals,
                     "raw_scores": raw_scores,
                     "flagged_labels": json.loads(r["flagged_labels_json"]),
@@ -959,7 +1066,7 @@ class SafeSpaceStore:
                     "llm_labels": json.loads(r["llm_labels_json"]) if r["llm_labels_json"] else None,
                     "llm_reason": r["llm_reason"],
                     "llm_evidence": json.loads(r["llm_evidence_json"]) if r["llm_evidence_json"] else None,
-                    "llm_uncertainty": r["llm_uncertainty"],
+                    "llm_moderator_checks": json.loads(r["llm_moderator_checks_json"]) if r["llm_moderator_checks_json"] else None,
                     "llm_cost_usd": r["llm_cost_usd"],
                     "llm_error_code": r["llm_error_code"],
                     "context": r["context"],
@@ -1012,7 +1119,7 @@ class SafeSpaceStore:
                 "llm_labels": json.loads(r["llm_labels_json"]) if r["llm_labels_json"] else None,
                 "llm_reason": r["llm_reason"],
                 "llm_evidence": json.loads(r["llm_evidence_json"]) if r["llm_evidence_json"] else None,
-                "llm_uncertainty": r["llm_uncertainty"],
+                "llm_moderator_checks": json.loads(r["llm_moderator_checks_json"]) if r["llm_moderator_checks_json"] else None,
                 "llm_cost_usd": r["llm_cost_usd"],
                 "llm_error_code": r["llm_error_code"],
             }
@@ -1046,7 +1153,7 @@ class SafeSpaceStore:
                 "llm_labels": json.loads(r["llm_labels_json"]) if r["llm_labels_json"] else None,
                 "llm_reason": r["llm_reason"],
                 "llm_evidence": json.loads(r["llm_evidence_json"]) if r["llm_evidence_json"] else None,
-                "llm_uncertainty": r["llm_uncertainty"],
+                "llm_moderator_checks": json.loads(r["llm_moderator_checks_json"]) if r["llm_moderator_checks_json"] else None,
                 "llm_cost_usd": r["llm_cost_usd"],
                 "llm_error_code": r["llm_error_code"],
             }
@@ -1059,6 +1166,8 @@ class SafeSpaceStore:
         case_id: str,
         action: str,
         reason: str,
+        explanation: str,
+        actor_id: str = "moderator-demo",
         expected_version: int | None = None,
     ) -> tuple[int, dict[str, Any]]:
         action_map = {
@@ -1071,8 +1180,12 @@ class SafeSpaceStore:
         }
         if action not in action_map:
             return 422, {"code": "INVALID_ACTION", "message": f"Unsupported action: {action}"}
-        if not reason or not reason.strip():
-            return 422, {"code": "MISSING_REASON", "message": "Decision reason is required."}
+        clean_explanation = (explanation or "").strip()
+        if not clean_explanation:
+            return 422, {"code": "MISSING_EXPLANATION", "message": "Giải thích quyết định là bắt buộc."}
+        if len(clean_explanation) > 2000:
+            return 422, {"code": "EXPLANATION_TOO_LONG", "message": "Giải thích quyết định tối đa 2.000 ký tự."}
+        clean_reason = (reason or "").strip() or clean_explanation
 
         ui_decision, review_status, next_visibility = action_map[action]
         next_ui_status = "needs-review" if review_status == "NEEDS_FURTHER_REVIEW" else "decided"
@@ -1095,11 +1208,11 @@ class SafeSpaceStore:
             conn.execute(
                 """
                 UPDATE moderation_cases
-                SET review_status = ?, ui_status = ?, decision = ?, reason = ?,
+                SET review_status = ?, ui_status = ?, decision = ?, reason = ?, decision_explanation = ?,
                     row_version = ?, updated_at = ?
                 WHERE case_id = ?
                 """,
-                (review_status, next_ui_status, ui_decision, reason.strip(), new_version, now, case_id),
+                (review_status, next_ui_status, ui_decision, clean_reason, clean_explanation, new_version, now, case_id),
             )
             conn.execute(
                 """
@@ -1113,10 +1226,10 @@ class SafeSpaceStore:
             )
             conn.execute(
                 """
-                INSERT INTO moderation_decisions (decision_id, case_id, action, reason, actor_id, created_at)
-                VALUES (?, ?, ?, ?, 'moderator-demo', ?)
+                INSERT INTO moderation_decisions (decision_id, case_id, action, reason, explanation, actor_id, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
-                (f"dec-{uuid.uuid4().hex[:10]}", case_id, ui_decision, reason.strip(), now),
+                (f"dec-{uuid.uuid4().hex[:10]}", case_id, ui_decision, clean_reason, clean_explanation, actor_id, now),
             )
 
         return 200, {
@@ -1124,7 +1237,8 @@ class SafeSpaceStore:
             "decision": ui_decision,
             "review_status": review_status,
             "content_status": next_visibility,
-            "reason": reason.strip(),
+            "reason": clean_reason,
+            "explanation": clean_explanation,
             "row_version": new_version,
         }
 

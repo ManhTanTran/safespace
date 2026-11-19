@@ -22,7 +22,7 @@ export type PipelineComment = {
   llm_labels: Record<string, boolean> | null;
   llm_reason: string | null;
   llm_evidence?: LlmEvidenceItem[] | null;
-  llm_uncertainty?: string | null;
+  llm_moderator_checks?: string[] | null;
   llm_cost_usd: number | null;
   llm_error_code: string | null;
   llm_attempts: number;
@@ -163,7 +163,7 @@ export function PipelineLiveView({ backendOnline, llmConfigured, comments, total
     selectedComment?.llm_status === 'COMPLETED'
     && selectedComment.content_status === 'HELD'
     && !selectedComment.decision
-    && selectedComment.llm_evidence == null,
+    && selectedComment.llm_moderator_checks == null,
   );
 
   const filters: FilterKey[] = ['all', 'waiting_model', 'model_running', 'waiting_llm', 'llm_running', 'llm_failed', 'review', 'published', 'hidden', 'model_failed'];
@@ -222,7 +222,7 @@ export function PipelineLiveView({ backendOnline, llmConfigured, comments, total
                       <strong>{selectedComment.llm_status === 'PENDING' ? 'Đang chờ LLM' : selectedComment.llm_status === 'PROCESSING' ? 'LLM đang xem xét' : selectedComment.llm_status === 'FAILED' ? 'LLM không trả kết quả' : llmDone ? 'LLM đã đưa ý kiến' : 'LLM chưa được yêu cầu'}</strong>
                       <small>{selectedComment.llm_status === 'FAILED' ? llmErrorMessage(selectedComment.llm_error_code) : selectedComment.llm_status === 'COMPLETED' ? 'Xem nhãn, bằng chứng và giải thích bên dưới.' : selectedComment.llm_reason || 'LLM chỉ góp ý, không tự quyết định đăng hoặc ẩn.'}</small>
                       {selectedComment.llm_status === 'COMPLETED' && <small className="pipeline-llm-labels">Nhãn LLM: {Object.entries(selectedComment.llm_labels ?? {}).filter(([, value]) => value).map(([label]) => labelNames[label] || label).join(', ') || 'Không có nhãn'}</small>}
-                      {selectedComment.llm_status === 'COMPLETED' && <LlmExplanation evidence={selectedComment.llm_evidence} reason={selectedComment.llm_reason} hasPositiveLabels={Object.values(selectedComment.llm_labels ?? {}).some(Boolean)} compact />}
+                      {selectedComment.llm_status === 'COMPLETED' && <LlmExplanation evidence={selectedComment.llm_evidence} reason={selectedComment.llm_reason} moderatorChecks={selectedComment.llm_moderator_checks} hasPositiveLabels={Object.values(selectedComment.llm_labels ?? {}).some(Boolean)} compact showAdvisory />}
                       {selectedComment.llm_status === 'FAILED' && <small>{[
                         selectedComment.llm_attempts ? `Đã thử ${selectedComment.llm_attempts} lượt` : '',
                         selectedComment.llm_provider,
@@ -241,7 +241,7 @@ export function PipelineLiveView({ backendOnline, llmConfigured, comments, total
                           <RotateCcw size={13} aria-hidden="true" />
                           {retryingLlmCommentId === selectedComment.comment_id ? 'Đang xếp hàng…' : needsLlmExplanationUpgrade ? 'Cập nhật giải thích' : 'Chạy lại LLM'}
                         </button>
-                        <small>{!backendOnline ? 'Backend chưa kết nối.' : !llmConfigured ? 'Cần cấu hình OpenRouter rồi khởi động lại backend.' : needsLlmExplanationUpgrade ? 'Bổ sung trích dẫn bằng chứng bằng định dạng mới.' : 'Chạy lại riêng bước LLM; có thể phát sinh phí OpenRouter.'}</small>
+                        <small>{!backendOnline ? 'Backend chưa kết nối.' : !llmConfigured ? 'Cần cấu hình OpenRouter rồi khởi động lại backend.' : needsLlmExplanationUpgrade ? 'Bổ sung các mục kiểm tra cho moderator.' : 'Chạy lại riêng bước LLM; có thể phát sinh phí OpenRouter.'}</small>
                       </div>}
                     </div>
                   </li>

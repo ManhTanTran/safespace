@@ -7,6 +7,7 @@ import ipaddress
 import json
 import os
 import re
+from http.cookies import SimpleCookie
 import threading
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
@@ -17,6 +18,7 @@ from .local_env import load_local_env
 load_local_env()
 
 from .storage import SafeSpaceStore
+from .auth import AUTH, SESSION_LIFETIME
 from .openrouter_client import OpenRouterClient
 from .model_tests import get_model_test, start_model_test
 
@@ -64,18 +66,59 @@ def _llm_worker() -> None:
 
 class SafeSpaceRequestHandler(BaseHTTPRequestHandler):
     server_version = "SafeSpaceBackend/0.1"
+    local_origins = {
+        "http://127.0.0.1:5173",
+        "http://localhost:5173",
+        "http://127.0.0.1:5174",
+        "http://localhost:5174",
+    }
+
+    def _session_token(self) -> str | None:
+        cookie = SimpleCookie()
+        try:
+            cookie.load(self.headers.get("Cookie", ""))
+        except Exception:
+            return None
+        morsel = cookie.get("safespace_session")
+        return morsel.value if morsel else None
+
+    def _current_user(self) -> dict[str, str] | None:
+        return AUTH.user_for_token(self._session_token())
+
+    def _require_role(self, role: str) -> dict[str, str] | None:
+        user = self._current_user()
+        if user is None:
+            self._send_json(401, {"code": "AUTH_REQUIRED", "message": "Vui lòng đăng nhập để tiếp tục."})
+            return None
+        if user["role"] != role:
+            self._send_json(403, {"code": "ROLE_FORBIDDEN", "message": "Tài khoản này không có quyền truy cập."})
+            return None
+        return user
+
+    def _require_trusted_origin(self) -> bool:
+        origin = self.headers.get("Origin", "")
+        if not origin or origin in self.local_origins or origin.startswith("chrome-extension://"):
+            return True
+        self._send_json(403, {"code": "UNTRUSTED_ORIGIN", "message": "Nguồn gửi yêu cầu không được phép."})
+        return False
+
+    def _set_session_cookie(self, token: str) -> None:
+        secure = "; Secure" if os.environ.get("SAFESPACE_COOKIE_SECURE", "0") == "1" else ""
+        self._pending_cookie = (
+            f"safespace_session={token}; HttpOnly; SameSite=Lax; Path=/; "
+            f"Max-Age={int(SESSION_LIFETIME.total_seconds())}{secure}"
+        )
+
+    def _clear_session_cookie(self) -> None:
+        secure = "; Secure" if os.environ.get("SAFESPACE_COOKIE_SECURE", "0") == "1" else ""
+        self._pending_cookie = f"safespace_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0{secure}"
 
     def _send_cors_headers(self) -> None:
         origin = self.headers.get("Origin", "")
-        local_origins = {
-            "http://127.0.0.1:5173",
-            "http://localhost:5173",
-            "http://127.0.0.1:5174",
-            "http://localhost:5174",
-        }
-        if origin in local_origins or origin.startswith("chrome-extension://"):
+        if origin in self.local_origins or origin.startswith("chrome-extension://"):
             self.send_header("Access-Control-Allow-Origin", origin)
             self.send_header("Vary", "Origin")
+            self.send_header("Access-Control-Allow-Credentials", "true")
         self.send_header(
             "Access-Control-Allow-Headers",
             "Content-Type, Idempotency-Key, Authorization",
@@ -88,6 +131,10 @@ class SafeSpaceRequestHandler(BaseHTTPRequestHandler):
         self._send_cors_headers()
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(data)))
+        pending_cookie = getattr(self, "_pending_cookie", None)
+        if pending_cookie:
+            self.send_header("Set-Cookie", pending_cookie)
+            del self._pending_cookie
         self.end_headers()
         self.wfile.write(data)
 
@@ -120,7 +167,9 @@ class SafeSpaceRequestHandler(BaseHTTPRequestHandler):
                     "status": "ok",
                     "service": "safespace-backend",
                     "analyzer_mode": STORE.analyzer.mode,
+                    "analyzer_display_name": STORE.analyzer.display_name,
                     "release_id": STORE.analyzer.release_id,
+                    "analyzer_device": STORE.analyzer.device,
                     "llm_test_configured": OPENROUTER.configured,
                     "llm_test_model": OPENROUTER.model,
                     "policy_id": "safespace-routing-v1-candidate",
@@ -129,7 +178,24 @@ class SafeSpaceRequestHandler(BaseHTTPRequestHandler):
             )
             return
 
+        if path == "/api/auth/me":
+            user = self._current_user()
+            if user is None:
+                self._send_json(401, {"code": "AUTH_REQUIRED", "message": "Chưa đăng nhập."})
+                return
+            self._send_json(200, {"user": user})
+            return
+
+        if path == "/api/author/comments":
+            user = self._require_role("author")
+            if user is None:
+                return
+            self._send_json(200, {"items": STORE.list_author_comments(user["user_id"])})
+            return
+
         if path == "/api/moderation/queue":
+            if self._require_role("moderator") is None:
+                return
             order = query.get("order", ["priority"])[0]
             if order not in {"priority", "oldest", "newest"}:
                 self._send_json(
@@ -151,10 +217,14 @@ class SafeSpaceRequestHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/dashboard/comments":
+            if self._require_role("moderator") is None:
+                return
             self._send_json(200, {"items": STORE.list_dashboard_comments(limit=10)})
             return
 
         if path == "/api/pipeline/comments":
+            if self._require_role("moderator") is None:
+                return
             order = query.get("order", ["newest"])[0]
             if order not in {"oldest", "newest"}:
                 self._send_json(
@@ -173,6 +243,8 @@ class SafeSpaceRequestHandler(BaseHTTPRequestHandler):
 
         match_model_test = re.fullmatch(r"/api/model-tests/([a-f0-9]{32})", path)
         if match_model_test:
+            if self._require_role("moderator") is None:
+                return
             job = get_model_test(match_model_test.group(1))
             if job is None:
                 self._send_json(404, {"code": "MODEL_TEST_NOT_FOUND", "message": "Không tìm thấy lượt Model Test này."})
@@ -186,18 +258,113 @@ class SafeSpaceRequestHandler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         path = parsed.path.rstrip("/")
 
+        if path == "/api/auth/logout":
+            if not self._require_trusted_origin():
+                return
+            AUTH.logout(self._session_token())
+            self._clear_session_cookie()
+            self._send_json(200, {"ok": True})
+            return
+
         body = self._read_json_body()
         if body is None:
             self._send_json(422, {"code": "INVALID_JSON", "message": "Request body must be a JSON object."})
             return
 
+        if path == "/api/auth/register":
+            if not self._require_trusted_origin():
+                return
+            try:
+                user = AUTH.register_author(
+                    email=str(body.get("email", "")),
+                    display_name=str(body.get("display_name", "")),
+                    password=str(body.get("password", "")),
+                )
+            except ValueError as exc:
+                self._send_json(422, {"code": "INVALID_ACCOUNT", "message": str(exc)})
+                return
+            except Exception as exc:
+                if "UNIQUE constraint failed" in str(exc):
+                    self._send_json(409, {"code": "EMAIL_EXISTS", "message": "Email này đã được đăng ký."})
+                    return
+                raise
+            login = AUTH.login(email=user["email"], password=str(body.get("password", "")), role="author")
+            if login is None:
+                self._send_json(500, {"code": "SESSION_CREATE_FAILED", "message": "Tạo phiên đăng nhập thất bại."})
+                return
+            _, token = login
+            self._set_session_cookie(token)
+            self._send_json(201, {"user": user})
+            return
+
+        if path == "/api/auth/login":
+            if not self._require_trusted_origin():
+                return
+            role = str(body.get("role", ""))
+            if role not in {"author", "moderator"}:
+                self._send_json(422, {"code": "INVALID_ROLE", "message": "Chọn Author hoặc Moderator để đăng nhập."})
+                return
+            result = AUTH.login(
+                email=str(body.get("email", "")),
+                password=str(body.get("password", "")),
+                role=role,
+            )
+            if result is None:
+                self._send_json(401, {"code": "INVALID_CREDENTIALS", "message": "Email, mật khẩu hoặc loại tài khoản chưa đúng."})
+                return
+            user, token = result
+            self._set_session_cookie(token)
+            self._send_json(200, {"user": user})
+            return
+
         match_llm_retry = re.fullmatch(r"/api/pipeline/comments/([^/]+)/retry-llm", path)
         if match_llm_retry:
+            if not self._require_trusted_origin():
+                return
+            if self._require_role("moderator") is None:
+                return
             status, response_payload = STORE.retry_failed_llm(unquote(match_llm_retry.group(1)))
             self._send_json(status, response_payload)
             return
 
+        if path == "/api/author/comments":
+            if not self._require_trusted_origin():
+                return
+            user = self._require_role("author")
+            if user is None:
+                return
+            idem_value = self.headers.get("Idempotency-Key") or body.get("idempotency_key") or ""
+            idem_key = str(idem_value).strip()
+            if not idem_key:
+                self._send_json(422, {"code": "MISSING_IDEMPOTENCY_KEY", "message": "Idempotency-Key is required."})
+                return
+            status, response_payload, _ = STORE.submit_comment(
+                idempotency_key=idem_key,
+                body=str(body.get("body", "")),
+                author=user["display_name"],
+                author_user_id=user["user_id"],
+                source="SafeSpace Dashboard",
+                video_id="safespace-dashboard",
+                time_label=str(body.get("time", "Vừa xong")),
+            )
+            self._send_json(status, response_payload)
+            return
+
         if path == "/api/comments":
+            source = str(body.get("source", "YouTube Video"))
+            user: dict[str, str] | None = None
+            author_user_id: str | None = None
+            author_name = str(body.get("author", "YouTube User"))
+            if source == "SafeSpace Dashboard":
+                if not self._require_trusted_origin():
+                    return
+                user = self._current_user()
+                if user is None:
+                    self._send_json(401, {"code": "AUTH_REQUIRED", "message": "Đăng nhập để gửi bình luận."})
+                    return
+                author_name = user["display_name"]
+                if user["role"] == "author":
+                    author_user_id = user["user_id"]
             idem_value = (
                 self.headers.get("Idempotency-Key")
                 or body.get("idempotency_key")
@@ -211,8 +378,9 @@ class SafeSpaceRequestHandler(BaseHTTPRequestHandler):
             status, response_payload, _ = STORE.submit_comment(
                 idempotency_key=idem_key,
                 body=str(body.get("body", "")),
-                author=str(body.get("author", "YouTube User")),
-                source=str(body.get("source", "YouTube Video")),
+                author=author_name,
+                author_user_id=author_user_id,
+                source=source,
                 video_id=str(body.get("video_id", "unknown")),
                 time_label=str(body.get("time", "Recently")),
                 external_comment_id=body.get("comment_id"),
@@ -221,6 +389,10 @@ class SafeSpaceRequestHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/model-tests":
+            if not self._require_trusted_origin():
+                return
+            if self._require_role("moderator") is None:
+                return
             status, response_payload = start_model_test(
                 body.get("samples"),
                 analyzer=STORE.analyzer,
@@ -292,11 +464,18 @@ class SafeSpaceRequestHandler(BaseHTTPRequestHandler):
 
         match_decision = re.fullmatch(r"/api/moderation/cases/([^/]+)/decision", path)
         if match_decision:
+            if not self._require_trusted_origin():
+                return
+            moderator = self._require_role("moderator")
+            if moderator is None:
+                return
             case_id = match_decision.group(1)
             status, res_payload = STORE.decide_case(
                 case_id=case_id,
                 action=str(body.get("action", "")),
                 reason=str(body.get("reason", "")),
+                explanation=str(body.get("explanation", "")),
+                actor_id=moderator["user_id"],
                 expected_version=body.get("expected_version"),
             )
             self._send_json(status, res_payload)
@@ -305,8 +484,12 @@ class SafeSpaceRequestHandler(BaseHTTPRequestHandler):
         self._send_json(404, {"code": "NOT_FOUND", "message": f"Unknown route: {path}"})
 
     def do_DELETE(self) -> None:  # noqa: N802
+        if not self._require_trusted_origin():
+            return
         parsed = urlparse(self.path)
         path = parsed.path.rstrip("/")
+        if self._require_role("moderator") is None:
+            return
         if path != "/api/comments":
             self._send_json(404, {"code": "NOT_FOUND", "message": f"Unknown route: {path}"})
             return
@@ -351,7 +534,7 @@ def run_server(host: str = "127.0.0.1", port: int = 8000) -> None:
         except ValueError:
             is_loopback = False
         if not is_loopback:
-            raise ValueError("SafeSpace prototype API must bind to localhost until authentication is enabled.")
+            raise ValueError("SafeSpace backend remains restricted to a loopback address.")
     server = ThreadingHTTPServer((host, port), SafeSpaceRequestHandler)
     WORKER_STOP.clear()
     worker = threading.Thread(target=_analysis_worker, name="safespace-analysis-worker", daemon=True)

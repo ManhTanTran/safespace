@@ -53,7 +53,7 @@ tests/contracts/           # Tests thuần cấu trúc, chưa phải integration
 ## Chưa có trong Git
 
 - **Không chứa `model.safetensors` hoặc tokenizer**. Tạo bundle cục bộ từ checkpoint đã cung cấp theo hướng dẫn ML bundle để chạy smoke inference.
-- Backend hiện là prototype HTTP server + SQLite, chưa có hệ thống migration schema có phiên bản, xác thực moderator, hoặc Docker Compose. Dashboard có hai khu vực `/user` và `/builder`; bình luận đăng từ dashboard và YouTube đều qua model trước, chỉ bình luận model gắn cờ mới được đưa vào hàng chờ LLM để lấy ý kiến thứ hai. Moderator vẫn quyết định cuối cùng.
+- Backend hiện là prototype HTTP server + SQLite, chưa có hệ thống migration schema có phiên bản hoặc Docker Compose. Giao diện có đăng nhập Author/Moderator; Author đăng ký và chỉ xem bình luận của mình tại `/author`, Moderator đăng nhập bằng tài khoản được tạo cục bộ để dùng `/user` và `/builder`. Bình luận từ dashboard và YouTube đều qua model trước; chỉ bình luận model gắn cờ mới được đưa vào hàng chờ LLM. Moderator vẫn quyết định cuối cùng.
 - Bình luận được lưu trước; worker lấy tối đa 100 bình luận chờ và phân tích theo nhóm model tối đa 16 mục. Đây là luồng thử nghiệm cục bộ, chưa có cam kết về thông lượng production.
 - Release SHA và preprocessing đã xác minh; model vẫn chưa được phép activate. Chưa quyết định policy câu chữ/clauses chính thức, traffic rate, LLM budget hoặc API public version prefix.
 - Các ngưỡng từ validation Jigsaw **không chứng minh** đạt Recall ≥85% và review ≤30% ở toàn hệ thống.

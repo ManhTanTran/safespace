@@ -37,6 +37,7 @@ import {
   X,
 } from 'lucide-react';
 import type { ReactNode } from 'react';
+import { apiFetch, AuthScreen, AuthorWorkspace, THEME_STORAGE_KEY, userInitials, type AuthUser } from './AuthWorkspace';
 import { PipelineDemoPage } from './PipelineDemo';
 import { llmErrorMessage, type PipelineComment } from './PipelineLive';
 import { LlmExplanation, type LlmEvidenceItem } from './LlmExplanation';
@@ -55,6 +56,15 @@ function workspacePath(mode: WorkspaceMode): string {
   return mode === 'system' ? '/builder' : '/user';
 }
 
+function analyzerName(displayName?: string, mode?: string): string {
+  if (displayName) return displayName;
+  if (mode === 'hatebert_finetuned') return 'HateBERT · fine-tuned trên Jigsaw';
+  if (mode === 'distilbert_bundle') return 'DistilBERT · model bundle';
+  if (mode === 'detoxify_original_candidate') return 'Detoxify Original';
+  if (mode === 'heuristic_fallback') return 'Heuristic dự phòng';
+  return 'Chưa rõ model';
+}
+
 type ReviewCase = {
   id: string;
   comment_id?: string;
@@ -70,8 +80,8 @@ type ReviewCase = {
   content_status?: string;
   reason: string;
   signals: Record<string, number>;
-  context: string;
   decision?: Decision;
+  decision_explanation?: string;
   row_version?: number;
   score_source?: string;
   flagged_labels?: ToxicityLabel[];
@@ -79,7 +89,7 @@ type ReviewCase = {
   llm_labels?: Record<ToxicityLabel, boolean> | null;
   llm_reason?: string | null;
   llm_evidence?: LlmEvidenceItem[] | null;
-  llm_uncertainty?: string | null;
+  llm_moderator_checks?: string[] | null;
   llm_cost_usd?: number | null;
   llm_error_code?: string | null;
 };
@@ -98,7 +108,7 @@ type FeedComment = {
   llm_labels?: Record<ToxicityLabel, boolean> | null;
   llm_reason?: string | null;
   llm_evidence?: LlmEvidenceItem[] | null;
-  llm_uncertainty?: string | null;
+  llm_moderator_checks?: string[] | null;
   llm_cost_usd?: number | null;
   llm_error_code?: string | null;
 };
@@ -129,7 +139,7 @@ type ModelTestRow = {
   llm_labels: Record<ToxicityLabel, boolean> | null;
   llm_reason: string;
   llm_evidence?: LlmEvidenceItem[];
-  llm_uncertainty?: string;
+  llm_moderator_checks?: string[];
   hybrid_labels: Record<ToxicityLabel, boolean>;
   hybrid_uses_llm: boolean;
   uncertain_labels: ToxicityLabel[];
@@ -168,26 +178,67 @@ const LABEL_TITLES: Record<ToxicityLabel, string> = {
   toxic: 'Toxicity', severe_toxic: 'Severe toxicity', obscene: 'Obscene',
   threat: 'Threat', insult: 'Insult', identity_hate: 'Identity hate',
 };
+const LABEL_DESCRIPTIONS_VI: Record<ToxicityLabel, string> = {
+  toxic: 'mang tính thù địch hoặc công kích người nhận',
+  severe_toxic: 'có lời lẽ công kích đặc biệt nghiêm trọng',
+  obscene: 'chứa từ ngữ tục tĩu',
+  threat: 'thể hiện lời đe dọa gây hại',
+  insult: 'xúc phạm và hạ thấp người nhận',
+  identity_hate: 'nhắm công kích dựa trên đặc điểm định danh',
+};
 
 function labelsToText(labels: ToxicityLabel[] | undefined) {
   return labels?.length ? labels.map((label) => LABEL_TITLES[label] ?? label).join(', ') : 'Không có nhãn';
 }
 
-function dashboardCommentStage(comment: FeedComment) {
-  if (comment.analysis_status === 'PENDING' || comment.analysis_status === 'PROCESSING') return 'Model đang chấm';
-  if (comment.analysis_status === 'FAILED') return 'Model lỗi · cần moderator xem';
-  if (comment.content_status === 'PUBLISHED') return 'Model đánh giá sạch · đã hiển thị';
-  if (comment.content_status === 'HELD' && comment.llm_status === 'PENDING') return 'Model gắn cờ · chờ LLM';
-  if (comment.content_status === 'HELD' && comment.llm_status === 'PROCESSING') return 'Model gắn cờ · LLM đang kiểm tra';
-  if (comment.content_status === 'HELD' && comment.llm_status === 'COMPLETED') return 'Đã có ý kiến LLM · chờ moderator';
-  if (comment.content_status === 'HELD' && comment.llm_status === 'FAILED') return 'LLM lỗi · moderator cần quyết định';
-  if (comment.content_status === 'HELD') return 'Đang giữ để moderator xem';
-  return comment.content_status || 'Đang xử lý';
+function decisionExplanationSuggestions(
+  action: Decision,
+  modelLabels: ToxicityLabel[],
+  llmLabels: ToxicityLabel[],
+  evidence: LlmEvidenceItem[] | null | undefined,
+  moderatorChecks: string[] | null | undefined,
+) {
+  if (action === 'Approved') return [
+    'Tôi chọn cho phép hiển thị vì sau khi xem toàn bộ bình luận và ngữ cảnh, chưa thấy đủ căn cứ để ẩn nội dung này.',
+    'Nhãn tự động chỉ là tín hiệu tham khảo; tôi đã đối chiếu nội dung và quyết định duyệt bình luận này.',
+  ];
+
+  if (action === 'Needs further review') {
+    const checks = moderatorChecks?.filter((check) => check.trim()).slice(0, 2) ?? [];
+    return checks.length
+      ? checks.map((check) => `Chuyển duyệt thêm để xác minh: ${check}`)
+      : [
+        'Tôi chuyển bình luận này cho moderator khác vì cần thêm ngữ cảnh trước khi quyết định.',
+        'Tôi đề nghị kiểm tra thêm nội dung và ngữ cảnh cuộc trò chuyện trước khi kết luận.',
+      ];
+  }
+
+  const flagged = [...new Set([...modelLabels, ...llmLabels])];
+  const evidenceSuggestions = (evidence ?? []).flatMap((item) => {
+    const labels = item.labels.filter((label): label is ToxicityLabel =>
+      TOXICITY_LABELS.includes(label as ToxicityLabel) && flagged.includes(label as ToxicityLabel),
+    );
+    return labels.length ? [
+      `Tôi nhận thấy bình luận này có dấu hiệu ${labelsToText(labels)} vì cụm “${item.quote}” ${labels.map((label) => LABEL_DESCRIPTIONS_VI[label]).join(' và ')}. Sau khi đối chiếu ngữ cảnh, tôi chọn ẩn bình luận này.`,
+    ] : [];
+  });
+  const uniqueEvidenceSuggestions = [...new Set(evidenceSuggestions)].slice(0, 2);
+  if (uniqueEvidenceSuggestions.length) return uniqueEvidenceSuggestions;
+  if (flagged.length) {
+    const labelSources = [
+      modelLabels.length ? `model gắn nhãn ${labelsToText(modelLabels)}` : '',
+      llmLabels.length ? `LLM gắn nhãn ${labelsToText(llmLabels)}` : '',
+    ].filter(Boolean).join('; ');
+    return [
+    `Tôi nhận thấy bình luận này có dấu hiệu ${labelsToText(flagged)} (${labelSources}). Sau khi đối chiếu toàn bộ nội dung và ngữ cảnh, tôi chọn ẩn bình luận này.`,
+    'Tôi chọn ẩn bình luận này vì nội dung có dấu hiệu gây hại; tôi đã tự đối chiếu bình luận và ngữ cảnh trước khi quyết định.',
+    ];
+  }
+  return ['Tôi chọn ẩn bình luận này sau khi xem xét nội dung và ngữ cảnh của cuộc trò chuyện.'];
 }
 
-const BACKEND_URL = (import.meta.env.VITE_BACKEND_URL || 'http://127.0.0.1:8000').replace(/\/+$/, '');
+const BACKEND_URL = (import.meta.env.VITE_BACKEND_URL || `http://${window.location.hostname}:8000`).replace(/\/+$/, '');
 const SAMPLE_CASES_HIDDEN_KEY = 'safespace-sample-cases-hidden';
-const THEME_STORAGE_KEY = 'safespace-theme';
 
 const seedCases: ReviewCase[] = [
   {
@@ -195,35 +246,30 @@ const seedCases: ReviewCase[] = [
     body: "You're useless; nobody asked for your opinion. Stop pretending you know what you're talking about.",
     priority: 'High', status: 'needs-review', reason: 'Possible personal attack',
     signals: { Toxicity: 0.82, Insult: 0.76, Threat: 0.04, 'Identity hate': 0.02 },
-    context: 'Reply to a discussion about inclusive design. One previous reply in this thread was reported by a participant.',
   },
   {
     id: 'SS-2047', author: 'Jordan Lee', initials: 'JL', source: 'Remote work: a field guide', time: '8 min ago',
     body: 'Could you share the source for the second chart? I would love to read more about the sample size.',
     priority: 'Normal', status: 'needs-review', reason: 'Community report',
     signals: { Toxicity: 0.08, Insult: 0.01, Threat: 0.00, 'Identity hate': 0.01 },
-    context: 'New comment on a long-form guide. No surrounding replies have been reported.',
   },
   {
     id: 'SS-2046', author: 'Alex Morgan', initials: 'AM', source: 'The open source maintainer', time: '14 min ago',
     body: 'People like you should not be allowed to speak here. Leave this space.',
     priority: 'High', status: 'needs-review', reason: 'Escalated by community report',
     signals: { Toxicity: 0.91, Insult: 0.67, Threat: 0.14, 'Identity hate': 0.08 },
-    context: 'The author has one other open report in this sample queue. Review the full thread before deciding.',
   },
   {
     id: 'SS-2045', author: 'Sam Rivera', initials: 'SR', source: 'A better way to give feedback', time: '31 min ago',
     body: 'This walkthrough saved me 20 minutes. Thanks for explaining the trade-offs so clearly.',
     priority: 'Normal', status: 'needs-review', reason: 'Queued for spot check',
     signals: { Toxicity: 0.02, Insult: 0.00, Threat: 0.00, 'Identity hate': 0.00 },
-    context: 'A spot check from the community quality sample. No reports are attached to this comment.',
   },
   {
     id: 'SS-2044', author: 'Taylor Kim', initials: 'TK', source: 'Design systems 101', time: '1 hr ago',
     body: 'I see this differently. Could we compare how both approaches work on a screen reader?',
     priority: 'Normal', status: 'decided', reason: 'Human review completed',
     signals: { Toxicity: 0.03, Insult: 0.00, Threat: 0.00, 'Identity hate': 0.00 },
-    context: 'Sample case already reviewed in the prototype. Decisions are stored in this browser session only.',
     decision: 'Approved',
   },
 ];
@@ -235,15 +281,48 @@ const filters: { id: FilterKey; label: string }[] = [
   { id: 'decided', label: 'Decided' },
 ];
 
-const decisionReasons = [
-  'Select a reason',
-  'Violates community guidelines',
-  'Allowed disagreement',
-  'Insufficient context',
-  'Needs a second reviewer',
-];
-
 function App() {
+  const [authUser, setAuthUser] = useState<AuthUser | null>(null);
+  const [checkingSession, setCheckingSession] = useState(true);
+
+  useEffect(() => {
+    let active = true;
+    void apiFetch('/api/auth/me')
+      .then(async (response) => response.ok ? (await response.json()).user as AuthUser : null)
+      .catch(() => null)
+      .then((user) => {
+        if (!active) return;
+        setAuthUser(user);
+        setCheckingSession(false);
+      });
+    return () => { active = false; };
+  }, []);
+
+  function openWorkspace(user: AuthUser) {
+    const path = user.role === 'author'
+      ? '/author'
+      : window.location.pathname === '/builder' ? '/builder' : '/user';
+    window.history.replaceState({}, '', path);
+    setAuthUser(user);
+  }
+
+  async function logout() {
+    try { await apiFetch('/api/auth/logout', { method: 'POST' }); } catch { /* Session expires if backend is offline. */ }
+    window.history.replaceState({}, '', '/user');
+    setAuthUser(null);
+  }
+
+  if (checkingSession) return <div className="auth-loading" role="status">Đang kiểm tra phiên đăng nhập…</div>;
+  if (!authUser) return <AuthScreen onAuthenticated={openWorkspace} />;
+  if (authUser.role === 'author') {
+    if (window.location.pathname !== '/author') window.history.replaceState({}, '', '/author');
+    return <AuthorWorkspace user={authUser} onLogout={() => void logout()} />;
+  }
+  if (window.location.pathname === '/author') window.history.replaceState({}, '', '/user');
+  return <ModeratorWorkspace user={authUser} onLogout={() => void logout()} />;
+}
+
+function ModeratorWorkspace({ user, onLogout }: { user: AuthUser; onLogout: () => void }) {
   const [theme, setTheme] = useState<'dark' | 'light'>(() => window.localStorage.getItem(THEME_STORAGE_KEY) === 'light' ? 'light' : 'dark');
   const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>(() => workspaceModeFromPath(window.location.pathname));
   const [page, setPage] = useState<'queue' | 'embed' | 'pipeline' | 'model-test'>(() => workspaceModeFromPath(window.location.pathname) === 'system' ? 'pipeline' : 'queue');
@@ -252,6 +331,12 @@ function App() {
   const [liveCases, setLiveCases] = useState<ReviewCase[]>([]);
   const [clearingData, setClearingData] = useState(false);
   const [backendOnline, setBackendOnline] = useState(false);
+  const [analyzerHealth, setAnalyzerHealth] = useState<{
+    mode: string;
+    displayName: string;
+    releaseId: string;
+    device: string;
+  } | null>(null);
   const [totalIngested, setTotalIngested] = useState(0);
   const [pendingAnalysis, setPendingAnalysis] = useState(0);
   const [processingAnalysis, setProcessingAnalysis] = useState(0);
@@ -262,13 +347,13 @@ function App() {
   const [filter, setFilter] = useState<FilterKey>('all');
   const [queueOrder, setQueueOrder] = useState<QueueOrder>('priority');
   const [query, setQuery] = useState('');
-  const [reason, setReason] = useState('');
+  const [decisionAction, setDecisionAction] = useState<Decision | null>(null);
+  const [decisionExplanation, setDecisionExplanation] = useState('');
   const [notice, setNotice] = useState('');
   const [videoId, setVideoId] = useState('M7lc1UVf-VE');
   const [comment, setComment] = useState('');
   const [dashboardComment, setDashboardComment] = useState('');
   const [postingDashboardComment, setPostingDashboardComment] = useState(false);
-  const [dashboardComments, setDashboardComments] = useState<FeedComment[]>([]);
   const [pipelineComments, setPipelineComments] = useState<PipelineComment[]>([]);
   const [pipelineTotal, setPipelineTotal] = useState(0);
   const [retryingLlmCommentId, setRetryingLlmCommentId] = useState<string | null>(null);
@@ -317,13 +402,13 @@ function App() {
 
   const syncWithBackend = useCallback(async (showFeedback = false) => {
     try {
-      const [queueRes, feedRes, healthRes, dashboardRes, pipelineRes] = await Promise.all([
-        fetch(`${BACKEND_URL}/api/moderation/queue?order=${queueOrder}`),
-        fetch(`${BACKEND_URL}/api/comments/feed`),
-        fetch(`${BACKEND_URL}/health`),
-        fetch(`${BACKEND_URL}/api/dashboard/comments`),
-        fetch(`${BACKEND_URL}/api/pipeline/comments?limit=200&order=newest`),
+      const [queueRes, feedRes, healthRes, pipelineRes] = await Promise.all([
+        apiFetch(`${BACKEND_URL}/api/moderation/queue?order=${queueOrder}`),
+        apiFetch(`${BACKEND_URL}/api/comments/feed`),
+        apiFetch(`${BACKEND_URL}/health`),
+        apiFetch(`${BACKEND_URL}/api/pipeline/comments?limit=200&order=newest`),
       ]);
+      if (queueRes.status === 401) { onLogout(); return; }
       if (!queueRes.ok || !feedRes.ok || !healthRes.ok) {
         setBackendOnline(false);
         return;
@@ -331,14 +416,18 @@ function App() {
       const queueData = await queueRes.json();
       const feedData = await feedRes.json();
       const healthData = await healthRes.json();
-      const dashboardData = dashboardRes.ok ? await dashboardRes.json() : { items: [] };
       const pipelineData = pipelineRes.ok ? await pipelineRes.json() : { items: [], total_count: 0 };
       const fetchedCases: ReviewCase[] = Array.isArray(queueData.items) ? queueData.items : [];
       const fetchedFeed: FeedComment[] = Array.isArray(feedData.items) ? feedData.items : [];
-      const fetchedDashboardComments: FeedComment[] = Array.isArray(dashboardData.items) ? dashboardData.items : [];
       const fetchedPipelineComments: PipelineComment[] = Array.isArray(pipelineData.items) ? pipelineData.items : [];
 
       setBackendOnline(true);
+      setAnalyzerHealth({
+        mode: String(healthData.analyzer_mode ?? ''),
+        displayName: String(healthData.analyzer_display_name ?? ''),
+        releaseId: String(healthData.release_id ?? ''),
+        device: String(healthData.analyzer_device ?? ''),
+      });
       setLiveCases(fetchedCases);
       setTotalIngested(Number(healthData.total_comments ?? feedData.total_count ?? fetchedFeed.length));
       setPendingAnalysis(Number(healthData.pending_analysis || 0));
@@ -346,7 +435,6 @@ function App() {
       setPendingLlm(Number(healthData.pending_llm || 0));
       setProcessingLlm(Number(healthData.processing_llm || 0));
       setLlmConfigured(Boolean(healthData.llm_test_configured));
-      setDashboardComments(fetchedDashboardComments);
       setPipelineComments(fetchedPipelineComments);
       setPipelineTotal(Number(pipelineData.total_count ?? fetchedPipelineComments.length));
 
@@ -364,14 +452,15 @@ function App() {
       }
     } catch {
       setBackendOnline(false);
+      setAnalyzerHealth(null);
     }
-  }, [queueOrder]);
+  }, [onLogout, queueOrder]);
 
   const retryFailedLlm = useCallback(async (commentId: string) => {
     if (!backendOnline || retryingLlmCommentId !== null) return;
     setRetryingLlmCommentId(commentId);
     try {
-      const response = await fetch(`${BACKEND_URL}/api/pipeline/comments/${encodeURIComponent(commentId)}/retry-llm`, {
+      const response = await apiFetch(`${BACKEND_URL}/api/pipeline/comments/${encodeURIComponent(commentId)}/retry-llm`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: '{}',
@@ -424,13 +513,28 @@ function App() {
     : [];
   const llmAgreesWithModel = selectedModelLabels.length === selectedLlmLabels.length
     && selectedModelLabels.every((label) => selectedLlmLabels.includes(label));
+  const explanationSuggestions = selectedCase && decisionAction
+    ? decisionExplanationSuggestions(
+      decisionAction,
+      selectedModelLabels,
+      selectedLlmLabels,
+      selectedCase.llm_evidence,
+      selectedCase.llm_moderator_checks,
+    )
+    : [];
 
-  async function decide(action: Decision) {
-    if (!reason) {
-      setNotice('Choose a decision reason first.');
+  async function decide() {
+    if (!decisionAction) {
+      setNotice('Hãy chọn kết quả kiểm duyệt trước.');
+      return;
+    }
+    const explanation = decisionExplanation.trim();
+    if (!explanation) {
+      setNotice('Hãy giải thích ngắn gọn quyết định của bạn.');
       return;
     }
     if (!selectedCase) return;
+    const action = decisionAction;
 
     if (selectedCase.id.startsWith('YT-')) {
       if (!backendOnline) {
@@ -438,7 +542,7 @@ function App() {
         return;
       }
       try {
-        const res = await fetch(`${BACKEND_URL}/api/moderation/cases/${selectedCase.id}/decision`, {
+      const res = await apiFetch(`${BACKEND_URL}/api/moderation/cases/${selectedCase.id}/decision`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -446,14 +550,15 @@ function App() {
           },
           body: JSON.stringify({
             action,
-            reason,
+            explanation,
             expected_version: selectedCase.row_version,
           }),
         });
         if (res.ok) {
           await syncWithBackend(false);
           setNotice(`${selectedCase.id}: ${action} đã lưu vào SafeSpace Backend.`);
-          setReason('');
+          setDecisionAction(null);
+          setDecisionExplanation('');
           return;
         }
         if (res.status === 409) {
@@ -471,10 +576,11 @@ function App() {
     }
 
     setLocalCases((previous) => previous.map((item) => item.id === selectedCase.id
-      ? { ...item, status: 'decided', decision: action, reason }
+      ? { ...item, status: 'decided', decision: action, reason: explanation, decision_explanation: explanation }
       : item));
     setNotice(`${selectedCase.id}: ${action.toLowerCase()} in this session.`);
-    setReason('');
+    setDecisionAction(null);
+    setDecisionExplanation('');
   }
 
   async function clearOldCommentData() {
@@ -486,7 +592,7 @@ function App() {
 
     setClearingData(true);
     try {
-      const res = await fetch(`${BACKEND_URL}/api/comments`, {
+      const res = await apiFetch(`${BACKEND_URL}/api/comments`, {
         method: 'DELETE',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ confirm: 'CLEAR_LOCAL_TEST_DATA' }),
@@ -527,7 +633,7 @@ function App() {
 
     setPostingDashboardComment(true);
     try {
-      const res = await fetch(`${BACKEND_URL}/api/comments`, {
+      const res = await apiFetch(`${BACKEND_URL}/api/comments`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -563,7 +669,7 @@ function App() {
 
     if (backendOnline) {
       try {
-        const res = await fetch(`${BACKEND_URL}/api/comments`, {
+        const res = await apiFetch(`${BACKEND_URL}/api/comments`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -605,7 +711,6 @@ function App() {
   }
 
   const safeVideoId = /^[a-zA-Z0-9_-]{11}$/.test(videoId) ? videoId : '';
-  const embedSnippet = '<iframe src="https://widget.safespace.example/embed/YOUR_SITE_ID" title="Community discussion" loading="lazy"></iframe>';
   const openCases = cases.filter((item) => item.status === 'needs-review').length;
   const highPriority = cases.filter((item) => item.status === 'needs-review' && item.priority === 'High').length;
 
@@ -661,9 +766,9 @@ function App() {
             <button onClick={() => void syncWithBackend(true)}>Đồng bộ ngay <ArrowUpRight size={13} /></button>
           </div>}
           <div className="profile-row">
-            <div className="profile-avatar">AL</div>
-            <div className="profile-copy"><strong>Alex Lin</strong><small>{workspaceMode === 'system' ? 'System operator · Demo' : 'Moderator · Demo'}</small></div>
-            <MoreHorizontal size={18} />
+            <div className="profile-avatar">{userInitials(user.display_name)}</div>
+            <div className="profile-copy"><strong>{user.display_name}</strong><small>{workspaceMode === 'system' ? 'System operator · Moderator' : 'Moderator'}</small></div>
+            <button className="profile-logout" type="button" onClick={onLogout} aria-label="Đăng xuất" title="Đăng xuất"><MoreHorizontal size={18} /></button>
           </div>
         </div>
       </aside>
@@ -688,7 +793,7 @@ function App() {
               <span>{theme === 'dark' ? 'Sáng' : 'Tối'}</span>
             </button>
             {workspaceMode === 'moderation' && <button className="help-link" onClick={() => setPage('embed')}><ExternalLink size={14} /> Integration guide</button>}
-            <div className="top-avatar" aria-label="Signed in as Alex Lin">AL</div>
+            <div className="top-avatar" aria-label={`Signed in as ${user.display_name}`}>{userInitials(user.display_name)}</div>
           </div>
         </header>
 
@@ -732,6 +837,23 @@ function App() {
               <Metric icon={<Clock3 size={17} />} label="Đang chờ / xử lý" value={`${pendingAnalysis} / ${processingAnalysis}`} detail="Hàng đợi model hiện tại" tone="amber" />
               <Metric icon={<BrainCircuit size={17} />} label="LLM kiểm duyệt" value={llmConfigured ? 'ON' : 'OFF'} detail={`Chỉ case bị gắn cờ · ${pendingLlm} chờ · ${processingLlm} đang chạy`} tone="violet" />
             </section>
+            <section className={`active-model-card ${backendOnline ? 'is-online' : 'is-offline'} ${analyzerHealth?.mode === 'heuristic_fallback' ? 'is-fallback' : ''}`} aria-label="Model đang chạy">
+              <div className="active-model-icon"><BrainCircuit size={20} aria-hidden="true" /></div>
+              <div className="active-model-copy">
+                <span>MODEL ĐANG CHẤM BÌNH LUẬN</span>
+                <strong>{backendOnline ? analyzerName(analyzerHealth?.displayName, analyzerHealth?.mode) : 'Chưa lấy được trạng thái model'}</strong>
+                <p>{!backendOnline
+                  ? 'Kết nối backend để xem model và phiên bản đang chạy.'
+                  : analyzerHealth?.mode === 'heuristic_fallback'
+                    ? 'Backend đang dùng heuristic dự phòng; chưa nạp model ML.'
+                    : 'Model trả điểm sáu nhãn; comment bị gắn cờ sẽ đi tiếp qua LLM và moderator.'}</p>
+              </div>
+              <div className="active-model-meta">
+                <span className="active-model-status"><i />{!backendOnline ? 'Backend offline' : analyzerHealth?.mode === 'heuristic_fallback' ? 'Đang dùng dự phòng' : 'Đang hoạt động'}</span>
+                {analyzerHealth?.releaseId && <code title="Mã phiên bản model">{analyzerHealth.releaseId}</code>}
+                {analyzerHealth?.device && /^(cpu|cuda(?::\d+)?)$/i.test(analyzerHealth.device) && <small>{analyzerHealth.device.toUpperCase()}</small>}
+              </div>
+            </section>
             {page === 'pipeline' ? <PipelineDemoPage backendOnline={backendOnline} llmConfigured={llmConfigured} comments={pipelineComments} totalCount={pipelineTotal} onRetryLlm={(commentId) => void retryFailedLlm(commentId)} retryingLlmCommentId={retryingLlmCommentId} /> : <ModelTestPage backendOnline={backendOnline} />}
           </> : page === 'queue' ? (
             <>
@@ -766,17 +888,6 @@ function App() {
                   {!backendOnline && <p className="dashboard-comment-hint">Khởi động backend để gửi comment qua model.</p>}
                   {backendOnline && !llmConfigured && <p className="dashboard-comment-hint">LLM chưa cấu hình; comment bị model gắn cờ vẫn được giữ để moderator duyệt thủ công.</p>}
                 </form>
-                <div className="dashboard-comment-recent">
-                  <div className="dashboard-comment-recent-heading"><strong>Comment gần đây</strong><span>{dashboardComments.length}</span></div>
-                  {dashboardComments.length ? dashboardComments.slice(0, 5).map((item) => (
-                    <article className="dashboard-comment-item" key={item.comment_id}>
-                      <div><strong>{item.author}</strong><span>{item.time}</span></div>
-                      <p>{item.body}</p>
-                      <div className="dashboard-comment-result"><span>{dashboardCommentStage(item)}</span>{item.llm_status === 'COMPLETED' && <span>LLM: {labelsToText(item.llm_labels ? TOXICITY_LABELS.filter((label) => item.llm_labels?.[label]) : [])}</span>}{item.llm_status === 'FAILED' && <span>{llmErrorMessage(item.llm_error_code)}</span>}</div>
-                      <LlmExplanation evidence={item.llm_evidence} reason={item.llm_reason} hasPositiveLabels={Boolean(item.llm_labels && Object.values(item.llm_labels).some(Boolean))} compact />
-                    </article>
-                  )) : <p className="dashboard-comment-empty">Chưa có bình luận nào được gửi từ dashboard.</p>}
-                </div>
               </section>
 
               <div className="workbench">
@@ -800,7 +911,7 @@ function App() {
                   </div>
                   <div className="case-list" role="listbox" aria-label="Cases">
                     {visibleCases.length ? visibleCases.map((item) => (
-                      <button key={item.id} role="option" aria-selected={selectedCase?.id === item.id} className={`case-row ${selectedCase?.id === item.id ? 'selected' : ''}`} onClick={() => { setSelectedId(item.id); setReason(''); setNotice(''); }}>
+                      <button key={item.id} role="option" aria-selected={selectedCase?.id === item.id} className={`case-row ${selectedCase?.id === item.id ? 'selected' : ''}`} onClick={() => { setSelectedId(item.id); setDecisionAction(null); setDecisionExplanation(''); setNotice(''); }}>
                         <div className={`case-avatar avatar-${item.initials.charCodeAt(0) % 4}`}>{item.initials}</div>
                         <div className="case-main">
                           <div className="case-meta"><strong>{item.author}</strong><span>{item.time}</span></div>
@@ -822,35 +933,54 @@ function App() {
                   <div className="detail-author"><div className={`author-avatar avatar-${selectedCase.initials.charCodeAt(0) % 4}`}>{selectedCase.initials}</div><div><strong>{selectedCase.author}</strong><span>Comment author <i /> {selectedCase.time}</span></div><button className="button-quiet" onClick={() => setNotice('Author history is sample data only.')}><Users size={14} /> History</button></div>
                   <div className="source-card"><div className="source-icon"><Play size={13} fill="currentColor" /></div><div><small>{selectedCase.source === 'SafeSpace Dashboard' ? 'COMMENT SOURCE' : 'COMMENT ON'}</small><strong>{selectedCase.source}</strong></div><button aria-label="Open source preview" onClick={() => { if (selectedCase.video_id && /^[a-zA-Z0-9_-]{11}$/.test(selectedCase.video_id)) { setVideoId(selectedCase.video_id); setPage('embed'); } else { setNotice(selectedCase.source === 'SafeSpace Dashboard' ? 'Comment này được gửi trực tiếp từ dashboard.' : 'Source content is synthetic.'); } }}><ExternalLink size={14} /></button></div>
 
-                  <section className="content-section"><div className="section-heading"><div><h3>Comment content</h3><span>Original text · English</span></div><button className="icon-button subtle" aria-label="Hide comment content" onClick={() => setNotice('Content stays visible in this view.')}><EyeOff size={15} /></button></div><blockquote>{selectedCase.body}</blockquote><div className="context-note"><span className="context-icon"><MessageCircle size={14} /></span><p><strong>Thread context</strong>{selectedCase.context}</p></div></section>
+                  <section className="content-section"><div className="section-heading"><div><h3>Comment content</h3><span>Original text · English</span></div><button className="icon-button subtle" aria-label="Hide comment content" onClick={() => setNotice('Content stays visible in this view.')}><EyeOff size={15} /></button></div><blockquote>{selectedCase.body}</blockquote></section>
 
                   <section className="signals-section"><div className="section-heading"><div><h3>6-Label Toxicity Signals</h3><span>{selectedCase.score_source ? `Model đã chấm (${selectedCase.score_source})` : 'Synthetic values · not model output'}</span></div><span className="synthetic-tag"><Sparkles size={11} />{selectedCase.source === 'SafeSpace Dashboard' ? 'DASHBOARD' : selectedCase.score_source ? 'LIVE' : 'SAMPLE'}</span></div>
                     <div className="signal-list">{Object.entries(selectedCase.signals).map(([label, value]) => <div className="signal-row" key={label}><span>{label}</span><div className="signal-track"><i className={value >= 0.50 ? 'signal-high' : value >= 0.20 ? 'signal-mid' : ''} style={{ width: `${Math.max(2, value * 100)}%` }} /></div><strong>{value.toFixed(2)}</strong></div>)}</div>
                     <p className="signal-footnote"><CircleAlert size={13} /> Routing signals only. Human moderator makes the final decision.</p>
                   </section>
 
-                  {selectedCase.score_source && <section className="llm-opinion-panel" aria-label="Ý kiến thứ hai từ LLM">
+                  {selectedCase.score_source ? <section className="llm-opinion-panel" aria-label="Ý kiến thứ hai từ LLM">
                     <div className="llm-opinion-heading"><div><h3>Ý kiến thứ hai từ LLM</h3><span>Chỉ chạy sau khi model gắn cờ · không tự quyết định</span></div><BrainCircuit size={18} /></div>
                     {selectedCase.llm_status === 'COMPLETED' ? <>
                       <div className="llm-comparison-grid"><div><span>Nhãn model</span><strong>{labelsToText(selectedModelLabels)}</strong></div><div><span>Nhãn LLM</span><strong>{labelsToText(selectedLlmLabels)}</strong></div></div>
                       <div className={`llm-agreement ${llmAgreesWithModel ? 'agrees' : 'differs'}`}>{llmAgreesWithModel ? 'Model và LLM đang đồng ý về nhãn.' : 'Model và LLM đang có ý kiến khác nhau.'} Moderator vẫn là người quyết định.</div>
-                      <LlmExplanation evidence={selectedCase.llm_evidence} reason={selectedCase.llm_reason} hasPositiveLabels={selectedLlmLabels.length > 0} />
-                      {selectedCase.content_status === 'HELD' && !selectedCase.decision && selectedCase.comment_id && selectedCase.llm_evidence == null && <div className="pipeline-llm-retry">
+                      <LlmExplanation evidence={selectedCase.llm_evidence} reason={selectedCase.llm_reason} moderatorChecks={selectedCase.llm_moderator_checks} hasPositiveLabels={selectedLlmLabels.length > 0} showAdvisory />
+                      {selectedCase.content_status === 'HELD' && !selectedCase.decision && selectedCase.comment_id && selectedCase.llm_moderator_checks == null && <div className="pipeline-llm-retry">
                         <button type="button" disabled={!backendOnline || !llmConfigured || retryingLlmCommentId !== null} onClick={() => void retryFailedLlm(selectedCase.comment_id!)}>
                           <Sparkles size={13} aria-hidden="true" />
                           {retryingLlmCommentId === selectedCase.comment_id ? 'Đang xếp hàng…' : 'Cập nhật giải thích LLM'}
                         </button>
-                        <small>{!backendOnline ? 'Backend chưa kết nối.' : !llmConfigured ? 'Cần cấu hình OpenRouter rồi khởi động lại backend.' : 'Chạy lại phần LLM để bổ sung trích dẫn bằng chứng.'}</small>
+                        <small>{!backendOnline ? 'Backend chưa kết nối.' : !llmConfigured ? 'Cần cấu hình OpenRouter rồi khởi động lại backend.' : 'Chạy lại phần LLM để bổ sung các mục kiểm tra cho moderator.'}</small>
                       </div>}
-                    </> : <p className="llm-opinion-state">{selectedCase.llm_status === 'PENDING' ? 'Đang chờ LLM trong hàng đợi.' : selectedCase.llm_status === 'PROCESSING' ? 'LLM đang kiểm tra bình luận.' : selectedCase.llm_status === 'FAILED' ? `${llmErrorMessage(selectedCase.llm_error_code)} Bình luận vẫn được giữ để moderator xem.` : selectedCase.llm_status === 'CANCELLED' ? 'Moderator đã ra quyết định trước khi LLM bắt đầu.' : selectedCase.analysis_status === 'FAILED' ? 'Model chưa chấm thành công nên không chuyển sang LLM. Cần moderator xem thủ công.' : 'Model đã giữ bình luận; đang chờ bước kiểm tra tiếp theo.'}</p>}
-                    <p className="llm-safety-note"><ShieldCheck size={13} /> Dù hai hệ thống đồng ý hay khác nhau, bình luận vẫn cần quyết định của con người.</p>
+                    </> : <p className="llm-opinion-state">{selectedCase.llm_status === 'PENDING' ? 'Đang chờ LLM trong hàng đợi.' : selectedCase.llm_status === 'PROCESSING' ? 'LLM đang kiểm tra bình luận.' : selectedCase.llm_status === 'FAILED' ? `${llmErrorMessage(selectedCase.llm_error_code)} Bình luận vẫn được giữ để moderator xem.` : selectedCase.llm_status === 'CANCELLED' ? 'Moderator đã ra quyết định trước khi LLM bắt đầu.' : selectedCase.llm_status === 'NOT_REQUESTED' ? 'Model chưa chuyển bình luận này sang bước LLM.' : selectedCase.analysis_status === 'FAILED' ? 'Model chưa chấm thành công nên không chuyển sang LLM. Cần moderator xem thủ công.' : 'Model đã giữ bình luận; đang chờ bước kiểm tra tiếp theo.'}</p>}
+                  </section> : <section className="llm-opinion-panel llm-opinion-placeholder" aria-label="Kết quả LLM">
+                    <div className="llm-opinion-heading"><div><h3>Ý kiến thứ hai từ LLM</h3><span>Chỉ có sau khi model chấm bình luận thật và gắn cờ</span></div><BrainCircuit size={18} /></div>
+                    <div className="llm-empty-state" role="status">
+                      <span className="llm-empty-icon"><Sparkles size={17} aria-hidden="true" /></span>
+                      <div><strong>Case mẫu chưa có kết quả LLM</strong><p>Điểm phía trên là dữ liệu minh họa, chưa được model hoặc LLM chấm. Chọn một bình luận thật từ backend đã được model gắn cờ để xem phần nhận định và bằng chứng.</p></div>
+                      <span className="synthetic-tag">MẪU</span>
+                    </div>
                   </section>}
 
-                  <div className="decision-box"><div className="decision-header"><div><h3>Human decision</h3><span>Choose an outcome and add a reason.</span></div><BadgeCheck size={19} /></div>
-                    {selectedCase.status === 'decided' ? <div className="decision-done"><CheckCheck size={17} /><span><strong>{selectedCase.decision}</strong> · {selectedCase.reason}</span><button onClick={() => { setLocalCases((previous) => previous.map((item) => item.id === selectedCase.id ? { ...item, status: 'needs-review', decision: undefined } : item)); setNotice('Case returned to the review queue.'); }}>Reopen</button></div> : <>
-                      <label className="reason-label" htmlFor="decision-reason">Decision reason <span>Required</span></label>
-                      <select id="decision-reason" value={reason} onChange={(event) => setReason(event.target.value)}><option value="">Select a reason</option>{decisionReasons.slice(1).map((item) => <option key={item} value={item}>{item}</option>)}</select>
-                      <div className="decision-actions"><button className="button-outline" disabled={!reason} onClick={() => void decide('Approved')}><ThumbsUp size={14} /> Approve</button><button className="button-danger" disabled={!reason} onClick={() => void decide('Hidden')}><EyeOff size={14} /> Hide</button><button className="button-secondary" disabled={!reason} onClick={() => void decide('Needs further review')}><Flag size={14} /> Escalate</button></div>
+                  <div className="decision-box"><div className="decision-header"><div><h3>Human decision</h3><span>Chọn kết quả và ghi rõ lý do.</span></div><BadgeCheck size={19} /></div>
+                    {selectedCase.status === 'decided' ? <div className="decision-done"><CheckCheck size={17} /><div><strong>{selectedCase.decision}</strong>{selectedCase.decision_explanation && <p>{selectedCase.decision_explanation}</p>}</div><button onClick={() => { setLocalCases((previous) => previous.map((item) => item.id === selectedCase.id ? { ...item, status: 'needs-review', decision: undefined, decision_explanation: undefined } : item)); setDecisionAction(null); setDecisionExplanation(''); setNotice('Case returned to the review queue.'); }}>Reopen</button></div> : <>
+                      <p className="reason-label decision-outcome-label">Chọn quyết định <span>Bắt buộc</span></p>
+                      <div className="decision-actions" role="group" aria-label="Chọn quyết định của moderator">
+                        <button type="button" aria-pressed={decisionAction === 'Approved'} className={`button-outline ${decisionAction === 'Approved' ? 'selected' : ''}`} onClick={() => { setDecisionAction('Approved'); setDecisionExplanation(''); }}><ThumbsUp size={14} /> Approve</button>
+                        <button type="button" aria-pressed={decisionAction === 'Hidden'} className={`button-danger ${decisionAction === 'Hidden' ? 'selected' : ''}`} onClick={() => { setDecisionAction('Hidden'); setDecisionExplanation(''); }}><EyeOff size={14} /> Hide</button>
+                        <button type="button" aria-pressed={decisionAction === 'Needs further review'} className={`button-secondary ${decisionAction === 'Needs further review' ? 'selected' : ''}`} onClick={() => { setDecisionAction('Needs further review'); setDecisionExplanation(''); }}><Flag size={14} /> Escalate</button>
+                      </div>
+                      {decisionAction && <section className="decision-suggestions" aria-label="Gợi ý giải thích">
+                        <div><strong>Gợi ý giải thích</strong><small>Tham khảo nhãn model (${labelsToText(selectedModelLabels)}) và LLM (${labelsToText(selectedLlmLabels)}). Chọn mẫu phù hợp rồi chỉnh sửa nếu cần.</small></div>
+                        <div className="decision-suggestion-list">{explanationSuggestions.map((suggestion, index) => <button type="button" key={`${suggestion}-${index}`} aria-pressed={decisionExplanation === suggestion} className={decisionExplanation === suggestion ? 'selected' : ''} onClick={() => setDecisionExplanation(suggestion)}><span>{suggestion}</span><small>{decisionExplanation === suggestion ? 'Đã chọn' : 'Dùng mẫu'}</small></button>)}</div>
+                      </section>}
+                      <label className="reason-label" htmlFor="decision-explanation">Giải thích quyết định <span>Bắt buộc · {decisionExplanation.trim().length}/2.000</span></label>
+                      <textarea id="decision-explanation" className="decision-explanation" value={decisionExplanation} onChange={(event) => setDecisionExplanation(event.target.value.slice(0, 2000))} maxLength={2000} rows={3} placeholder="Vì sao bạn chọn kết quả này? Nêu bằng chứng hoặc ngữ cảnh liên quan." aria-describedby="decision-explanation-hint" aria-required="true" required />
+                      <small id="decision-explanation-hint" className="decision-explanation-hint">Giải thích này sẽ được lưu cùng quyết định để có thể xem lại.</small>
+                      <button type="button" className={`decision-submit ${decisionAction === 'Hidden' ? 'button-danger' : decisionAction === 'Approved' ? 'button-outline' : 'button-secondary'}`} disabled={!decisionAction || !decisionExplanation.trim()} onClick={() => void decide()}>
+                        <BadgeCheck size={15} /> {decisionAction ? `Lưu quyết định: ${decisionAction === 'Approved' ? 'Approve' : decisionAction === 'Hidden' ? 'Hide' : 'Escalate'}` : 'Chọn quyết định để lưu'}
+                      </button>
                       <div className="local-only"><Shield size={13} /> {selectedCase.id.startsWith('YT-') && backendOnline ? 'Persisted to SafeSpace SQLite Backend.' : 'Local prototype session.'}</div>
                     </>}
                   </div>
@@ -858,7 +988,7 @@ function App() {
               </div>
             </>
           ) : page === 'embed' ? (
-            <EmbedLab videoId={videoId} setVideoId={setVideoId} safeVideoId={safeVideoId} embedComments={embedComments} comment={comment} setComment={setComment} submitComment={submitComment} snippet={embedSnippet} setNotice={setNotice} />
+            <EmbedLab videoId={videoId} setVideoId={setVideoId} safeVideoId={safeVideoId} embedComments={embedComments} comment={comment} setComment={setComment} submitComment={submitComment} setNotice={setNotice} />
           ) : null}
           <footer className="page-footer"><span>SafeSpace <i /> YouTube Extension + Moderation Console</span><span>Made for safer conversations</span></footer>
         </div>
@@ -869,7 +999,7 @@ function App() {
 }
 
 function ModelTestPage({ backendOnline }: { backendOnline: boolean }) {
-  const [health, setHealth] = useState<{ llm_test_configured: boolean; llm_test_model: string; analyzer_mode: string } | null>(null);
+  const [health, setHealth] = useState<{ llm_test_configured: boolean; llm_test_model: string; analyzer_mode: string; analyzer_display_name?: string; release_id?: string } | null>(null);
   const [samples, setSamples] = useState<ModelTestSample[]>([]);
   const [datasetTotalRows, setDatasetTotalRows] = useState(0);
   const [datasetSkippedRows, setDatasetSkippedRows] = useState(0);
@@ -880,7 +1010,7 @@ function ModelTestPage({ backendOnline }: { backendOnline: boolean }) {
 
   useEffect(() => {
     let mounted = true;
-    void fetch(`${BACKEND_URL}/health`)
+    void apiFetch(`${BACKEND_URL}/health`)
       .then((response) => response.ok ? response.json() : Promise.reject(new Error('Backend chưa sẵn sàng.')))
       .then((payload) => {
         if (mounted) setHealth(payload);
@@ -917,7 +1047,7 @@ function ModelTestPage({ backendOnline }: { backendOnline: boolean }) {
     setError('');
     setJob(null);
     try {
-      const startResponse = await fetch(`${BACKEND_URL}/api/model-tests`, {
+      const startResponse = await apiFetch(`${BACKEND_URL}/api/model-tests`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ samples }),
@@ -928,7 +1058,7 @@ function ModelTestPage({ backendOnline }: { backendOnline: boolean }) {
       setJob(current);
       while (current.status === 'queued' || current.status === 'running') {
         await new Promise((resolve) => window.setTimeout(resolve, 1200));
-        const pollResponse = await fetch(`${BACKEND_URL}/api/model-tests/${current.job_id}`);
+        const pollResponse = await apiFetch(`${BACKEND_URL}/api/model-tests/${current.job_id}`);
         const update = await pollResponse.json();
         if (!pollResponse.ok) throw new Error(update.message || 'Không lấy được tiến độ Model Test.');
         current = update;
@@ -967,7 +1097,7 @@ function ModelTestPage({ backendOnline }: { backendOnline: boolean }) {
         <div className="model-test-config">
           <div><span>Backend</span><strong className={backendOnline ? 'config-ready' : 'config-missing'}>{backendOnline ? 'Đang kết nối' : 'Chưa chạy'}</strong></div>
           <div><span>OpenRouter API key</span><strong className={health?.llm_test_configured ? 'config-ready' : 'config-missing'}>{health?.llm_test_configured ? 'Đã cấu hình' : 'Chưa cấu hình'}</strong></div>
-          <div><span>Model hiện tại</span><strong>{health?.analyzer_mode || '—'}</strong></div>
+          <div><span>Model hiện tại</span><strong title={health?.release_id}>{health ? analyzerName(health.analyzer_display_name, health.analyzer_mode) : '—'}</strong></div>
           <div><span>LLM được chọn</span><strong>{health?.llm_test_model || '—'}</strong></div>
         </div>
         <button className="model-test-run" onClick={() => void runBenchmark()} disabled={!samples.length || busy || !backendOnline || !health?.llm_test_configured || !modelReady}>
@@ -1074,7 +1204,7 @@ function Metric({ icon, label, value, detail, tone }: { icon: ReactNode; label: 
 }
 
 function EmbedLab({
-  videoId, setVideoId, safeVideoId, embedComments, comment, setComment, submitComment, snippet, setNotice,
+  videoId, setVideoId, safeVideoId, embedComments, comment, setComment, submitComment, setNotice,
 }: {
   videoId: string;
   setVideoId: (value: string) => void;
@@ -1083,19 +1213,8 @@ function EmbedLab({
   comment: string;
   setComment: (value: string) => void;
   submitComment: (event: FormEvent<HTMLFormElement>) => void;
-  snippet: string;
   setNotice: (value: string) => void;
 }) {
-  const [copied, setCopied] = useState(false);
-  async function copySnippet() {
-    try {
-      await navigator.clipboard.writeText(snippet);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1800);
-    } catch {
-      setNotice('Clipboard access is unavailable. Select and copy the example code.');
-    }
-  }
   return <>
     <div className="page-heading embed-heading"><div><div className="eyebrow"><span className="eyebrow-line" /> INTEGRATION SANDBOX</div><h1>Embed lab</h1><p>Explore the boundary between a video player and a SafeSpace-owned discussion.</p></div><span className="sandbox-tag"><Code2 size={14} /> Sandbox</span></div>
     <div className="embed-intro"><div className="intro-icon"><Play size={18} fill="currentColor" /></div><div><strong>Two pieces, one experience</strong><p>The YouTube iframe plays a video. The conversation below shows PUBLISHED comments cleared by SafeSpace moderation.</p></div></div>
@@ -1114,10 +1233,6 @@ function EmbedLab({
       </section>
     </div>
 
-    <section className="integration-notes panel"><div className="notes-heading"><div className="notes-icon"><Code2 size={17} /></div><div><h2>What embedding means</h2><p>Choose the integration model that matches who owns the conversation.</p></div></div><div className="integration-columns"><article><span className="step-number">01</span><div><h3>Embed a YouTube player</h3><p>The official IFrame Player API controls playback and player events. It does not grant access to native comment moderation.</p><a href="https://developers.google.com/youtube/iframe_api_reference" target="_blank" rel="noreferrer">YouTube IFrame docs <ExternalLink size={12} /></a></div></article><article><span className="step-number">02</span><div><h3>Own the comment surface</h3><p>SafeSpace collects, queues, and moderates comments submitted via the YouTube Collector Extension or direct form input.</p><a href="https://developers.google.com/youtube/v3/docs/commentThreads/list" target="_blank" rel="noreferrer">YouTube comments API docs <ExternalLink size={12} /></a></div></article></div>
-      <div className="snippet-box"><div className="snippet-title"><span><Code2 size={13} /> ILLUSTRATIVE EMBED SNIPPET</span><button onClick={copySnippet}>{copied ? <Check size={13} /> : <Code2 size={13} />}{copied ? 'Copied' : 'Copy example'}</button></div><pre><code>{snippet}</code></pre><div className="snippet-warning"><CircleAlert size={14} /><span>This uses the reserved <code>.example</code> domain. It is a design placeholder and will not load until a real widget endpoint exists.</span></div></div>
-      <div className="integration-footer"><div><ShieldAlert size={15} /><span><strong>YouTube native comment actions</strong> require authorized channel access and API permissions. SafeSpace uses its on-demand Collector Extension instead.</span></div><a href="https://developers.google.com/youtube/v3/docs/comments/setModerationStatus" target="_blank" rel="noreferrer">Moderation API requirements <ExternalLink size={12} /></a></div>
-    </section>
   </>;
 }
 
