@@ -48,15 +48,30 @@ OUTPUT_SCHEMA = {
             "items": {"type": "string", "maxLength": 240},
             "maxItems": 3,
         },
+        "policy_references": {
+            "type": "array",
+            "description": "Exact references to supplied Page policy text that applies to this comment.",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "policy_quote": {"type": "string", "maxLength": 240},
+                    "comment_quote": {"type": "string", "maxLength": 200},
+                    "explanation": {"type": "string", "maxLength": 320},
+                },
+                "required": ["policy_quote", "comment_quote", "explanation"],
+                "additionalProperties": False,
+            },
+            "maxItems": 3,
+        },
     },
-    "required": [*LABEL_ORDER, "reason", "evidence", "moderator_checks"],
+    "required": [*LABEL_ORDER, "reason", "evidence", "moderator_checks", "policy_references"],
     "additionalProperties": False,
 }
 OPENROUTER_API_URL = "https://openrouter.ai/api/v1/chat/completions"
 
 SYSTEM_PROMPT = """You provide a second opinion on one social-media comment that a moderation model flagged.
-Return exactly one JSON object with these six boolean keys and the fields `reason`, `evidence`, and `moderator_checks`:
-toxic, severe_toxic, obscene, threat, insult, identity_hate, reason, evidence, moderator_checks.
+Return exactly one JSON object with these six boolean keys and the fields `reason`, `evidence`, `moderator_checks`, and `policy_references`:
+toxic, severe_toxic, obscene, threat, insult, identity_hate, reason, evidence, moderator_checks, policy_references.
 
 Use these meanings:
 - toxic: hostile, abusive, or seriously disrespectful language.
@@ -74,8 +89,8 @@ Write a detailed, user-facing `reason` in Vietnamese using 2–4 sentences: name
 For `evidence`, return up to three exact, verbatim excerpts copied from the comment. Never paraphrase or invent a quote. For every excerpt, list the positive labels it supports and explain in Vietnamese how those exact words support the label. Use an empty evidence array if no direct excerpt supports a positive label. Do not quote the whole comment.
 For `moderator_checks`, return up to three short, actionable questions or checks that could help a human moderator decide (for example, whether a threat refers to a real person or whether quoted text is being reported). Only include checks that are relevant to this comment; return an empty array if none are needed. Do not invent facts or context.
 Keep the six label keys in English and write all explanations and checks in Vietnamese. Preserve evidence quotes exactly in their original language.
-Do not invent a target, intent, surrounding context, or policy citation. No policy text or knowledge base is supplied, so never cite policy IDs or claim a specific rule applies. Do not add markdown or text outside the JSON object.
-`reason` must be at most 800 characters; each evidence quote at most 200 characters; each evidence explanation at most 320 characters; and each moderator check at most 240 characters."""
+Do not invent a target, intent, surrounding context, or policy citation. If actual Page policy text is supplied, return up to three `policy_references` only when a specific supplied sentence applies: copy `policy_quote` exactly from that policy, copy `comment_quote` exactly from the comment, then explain the connection in Vietnamese. If no policy text is supplied or no rule clearly applies, return an empty array. Never invent a policy ID or rule. Do not add markdown or text outside the JSON object.
+`reason` must be at most 800 characters; each evidence quote at most 200 characters; each evidence explanation at most 320 characters; each moderator check at most 240 characters; each policy quote at most 240 characters; each policy comment quote at most 200 characters; and each policy explanation at most 320 characters."""
 
 
 class OpenRouterError(RuntimeError):
@@ -122,13 +137,13 @@ class OpenRouterClient:
     def configured(self) -> bool:
         return bool(self.api_key and self.model)
 
-    def classify(self, comment: str) -> dict[str, Any]:
+    def classify(self, comment: str, policy_text: str = "") -> dict[str, Any]:
         # Benchmark and live moderation share this client, so one global limit
         # prevents their combined traffic from exceeding two provider requests.
         with self._request_slots:
-            return self._classify(comment)
+            return self._classify(comment, policy_text)
 
-    def _classify(self, comment: str) -> dict[str, Any]:
+    def _classify(self, comment: str, policy_text: str = "") -> dict[str, Any]:
         if not self.configured:
             raise OpenRouterError("LLM_NOT_CONFIGURED", "Chưa cấu hình OPENROUTER_API_KEY trong file .env.")
 
@@ -148,7 +163,7 @@ class OpenRouterClient:
             },
             "messages": [
                 {"role": "system", "content": SYSTEM_PROMPT},
-                {"role": "user", "content": f"Classify this comment data:\n{json.dumps({'comment': comment}, ensure_ascii=False)}"},
+                {"role": "user", "content": f"Classify this comment data. The page_policy field is the only policy source; it may be empty:\n{json.dumps({'comment': comment, 'page_policy': policy_text[:10000]}, ensure_ascii=False)}"},
             ],
         }
         headers = {
@@ -251,7 +266,7 @@ class OpenRouterClient:
             raise OpenRouterError("LLM_EMPTY_RESPONSE", "LLM trả về nội dung trống.", **response_metadata)
 
         try:
-            result = self._parse_classification(content, comment)
+            result = self._parse_classification(content, comment, policy_text)
         except OpenRouterError as exc:
             raise OpenRouterError(exc.code, exc.message, **response_metadata) from None
 
@@ -265,12 +280,13 @@ class OpenRouterClient:
             "reason": result["reason"],
             "evidence": result["evidence"],
             "moderator_checks": result["moderator_checks"],
+            "policy_references": result["policy_references"],
             "cost_usd": cost,
             **response_metadata,
         }
 
     @staticmethod
-    def _parse_classification(content: str, comment: str = "") -> dict[str, Any]:
+    def _parse_classification(content: str, comment: str = "", policy_text: str = "") -> dict[str, Any]:
         content = content.strip()
         if content.startswith("```"):
             content = re.sub(r"^```(?:json)?\s*|\s*```$", "", content, flags=re.IGNORECASE)
@@ -302,7 +318,7 @@ class OpenRouterClient:
             raise OpenRouterError("LLM_INVALID_JSON", "LLM trả về nội dung không phải JSON hợp lệ.") from None
         if not isinstance(parsed, dict):
             raise OpenRouterError("LLM_SCHEMA_MISMATCH", "Kết quả LLM không phải một đối tượng nhãn.")
-        expected_keys = {*LABEL_ORDER, "reason", "evidence", "moderator_checks"}
+        expected_keys = {*LABEL_ORDER, "reason", "evidence", "moderator_checks", "policy_references"}
         if set(parsed) != expected_keys:
             raise OpenRouterError("LLM_SCHEMA_MISMATCH", "Kết quả LLM thiếu trường bắt buộc hoặc có trường không mong đợi.")
         raw_labels = {label: parsed[label] for label in LABEL_ORDER}
@@ -310,6 +326,33 @@ class OpenRouterClient:
             raise OpenRouterError("LLM_SCHEMA_MISMATCH", "Sáu nhãn LLM phải là true hoặc false.")
         if not isinstance(parsed["reason"], str) or not parsed["reason"].strip():
             raise OpenRouterError("LLM_SCHEMA_MISMATCH", "Lý do LLM phải là chuỗi văn bản.")
+        raw_policy_references = parsed["policy_references"]
+        if not isinstance(raw_policy_references, list) or len(raw_policy_references) > 3:
+            raise OpenRouterError("LLM_SCHEMA_MISMATCH", "Dẫn chiếu chính sách phải là danh sách tối đa ba mục.")
+        policy_references: list[dict[str, str]] = []
+        for item in raw_policy_references:
+            if not isinstance(item, dict) or set(item) != {"policy_quote", "comment_quote", "explanation"}:
+                raise OpenRouterError("LLM_SCHEMA_MISMATCH", "Dẫn chiếu chính sách thiếu câu quy tắc, bằng chứng hoặc giải thích.")
+            policy_quote = item["policy_quote"]
+            comment_quote = item["comment_quote"]
+            explanation = item["explanation"]
+            if (
+                not isinstance(policy_quote, str) or not policy_quote.strip() or len(policy_quote) > 240
+                or policy_quote not in policy_text
+            ):
+                raise OpenRouterError("LLM_INVALID_RESPONSE", "LLM dẫn chiếu quy tắc không có trong chính sách Page đã lưu.")
+            if (
+                not isinstance(comment_quote, str) or not comment_quote.strip() or len(comment_quote) > 200
+                or comment_quote not in comment
+            ):
+                raise OpenRouterError("LLM_INVALID_RESPONSE", "LLM trích bằng chứng chính sách không khớp nguyên văn bình luận.")
+            if not isinstance(explanation, str) or not explanation.strip() or len(explanation) > 320:
+                raise OpenRouterError("LLM_SCHEMA_MISMATCH", "Giải thích dẫn chiếu chính sách không hợp lệ.")
+            policy_references.append({
+                "policy_quote": policy_quote,
+                "comment_quote": comment_quote,
+                "explanation": explanation.strip(),
+            })
         raw_evidence = parsed["evidence"]
         if not isinstance(raw_evidence, list) or len(raw_evidence) > 3:
             raise OpenRouterError("LLM_SCHEMA_MISMATCH", "Bằng chứng LLM phải là danh sách tối đa ba đoạn trích.")
@@ -352,6 +395,7 @@ class OpenRouterClient:
             "reason": parsed["reason"].strip(),
             "evidence": evidence,
             "moderator_checks": [check.strip() for check in raw_checks],
+            "policy_references": policy_references,
         }
 
 

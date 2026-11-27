@@ -12,6 +12,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 import uuid
+from urllib.parse import parse_qs, urlparse
 
 
 AUTH_DB_PATH = Path(__file__).resolve().parents[1] / "safespace.db"
@@ -27,13 +28,27 @@ def _format_time(value: datetime) -> str:
     return value.isoformat()
 
 
-def _public_user(row: sqlite3.Row) -> dict[str, str]:
-    return {
-        "user_id": str(row["user_id"]),
-        "display_name": str(row["display_name"]),
-        "email": str(row["email"]),
-        "role": str(row["role"]),
-    }
+PAGE_ROLES = {"author", "moderator", "community_admin"}
+DEFAULT_YOUTUBE_PAGE = "page-youtube-demo"
+DEFAULT_WEB_PAGE = "page-community-demo"
+
+
+def _youtube_video_id(value: str) -> str:
+    raw = (value or "").strip()
+    if not raw:
+        return ""
+    if "youtube.com" not in raw and "youtu.be" not in raw:
+        return raw
+    parsed = urlparse(raw if "://" in raw else f"https://{raw}")
+    if parsed.hostname and parsed.hostname.endswith("youtu.be"):
+        return parsed.path.strip("/").split("/")[0]
+    query_id = parse_qs(parsed.query).get("v", [""])[0]
+    if query_id:
+        return query_id
+    path_parts = [part for part in parsed.path.split("/") if part]
+    if len(path_parts) >= 2 and path_parts[0] in {"shorts", "embed", "live"}:
+        return path_parts[1]
+    return raw
 
 
 class AuthStore:
@@ -60,15 +75,459 @@ class AuthStore:
                     expires_at TEXT NOT NULL,
                     FOREIGN KEY (user_id) REFERENCES auth_users(user_id) ON DELETE CASCADE
                 );
+                CREATE TABLE IF NOT EXISTS pages (
+                    page_id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    platform TEXT NOT NULL CHECK (platform IN ('youtube', 'web', 'facebook', 'instagram', 'tiktok')),
+                    external_id TEXT NOT NULL DEFAULT '',
+                    policy_text TEXT NOT NULL DEFAULT '',
+                    access_mode TEXT NOT NULL DEFAULT 'open' CHECK (access_mode IN ('open', 'locked')),
+                    created_by TEXT,
+                    created_at TEXT NOT NULL,
+                    FOREIGN KEY (created_by) REFERENCES auth_users(user_id) ON DELETE SET NULL
+                );
+                CREATE TABLE IF NOT EXISTS page_memberships (
+                    user_id TEXT NOT NULL,
+                    page_id TEXT NOT NULL,
+                    role TEXT NOT NULL CHECK (role IN ('author', 'moderator', 'community_admin')),
+                    status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'pending', 'rejected')),
+                    is_primary_moderator INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL,
+                    PRIMARY KEY (user_id, page_id, role),
+                    FOREIGN KEY (user_id) REFERENCES auth_users(user_id) ON DELETE CASCADE,
+                    FOREIGN KEY (page_id) REFERENCES pages(page_id) ON DELETE CASCADE
+                );
+                CREATE TABLE IF NOT EXISTS page_bans (
+                    page_id TEXT NOT NULL, user_id TEXT NOT NULL, moderator_id TEXT NOT NULL,
+                    reason TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (page_id, user_id)
+                );
+                CREATE TABLE IF NOT EXISTS page_access_requests (
+                    request_id TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL,
+                    page_id TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected')),
+                    created_at TEXT NOT NULL,
+                    decided_by TEXT,
+                    decided_at TEXT,
+                    UNIQUE (user_id, page_id),
+                    FOREIGN KEY (user_id) REFERENCES auth_users(user_id) ON DELETE CASCADE,
+                    FOREIGN KEY (page_id) REFERENCES pages(page_id) ON DELETE CASCADE,
+                    FOREIGN KEY (decided_by) REFERENCES auth_users(user_id) ON DELETE SET NULL
+                );
                 CREATE INDEX IF NOT EXISTS idx_auth_sessions_expiry ON auth_sessions(expires_at);
+                CREATE INDEX IF NOT EXISTS idx_page_memberships_page_role ON page_memberships(page_id, role, status);
+                CREATE INDEX IF NOT EXISTS idx_page_access_requests_page_status ON page_access_requests(page_id, status);
                 """
             )
+            user_columns = {row["name"] for row in conn.execute("PRAGMA table_info(auth_users)").fetchall()}
+            if "must_change_password" not in user_columns:
+                conn.execute("ALTER TABLE auth_users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0")
+            page_columns = {row["name"] for row in conn.execute("PRAGMA table_info(pages)").fetchall()}
+            if "policy_text" not in page_columns:
+                conn.execute("ALTER TABLE pages ADD COLUMN policy_text TEXT NOT NULL DEFAULT ''")
+            self._seed_default_pages(conn)
+            self._migrate_legacy_memberships(conn)
+
+    @staticmethod
+    def _seed_default_pages(conn: sqlite3.Connection) -> None:
+        now = _format_time(_utc_now())
+        conn.execute(
+            "INSERT OR IGNORE INTO pages (page_id, name, platform, external_id, access_mode, created_at) VALUES (?, ?, ?, ?, 'open', ?)",
+            (DEFAULT_YOUTUBE_PAGE, "YouTube · Demo", "youtube", "M7lc1UVf-VE", now),
+        )
+        conn.execute(
+            "INSERT OR IGNORE INTO pages (page_id, name, platform, external_id, access_mode, created_at) VALUES (?, ?, ?, '', 'open', ?)",
+            (DEFAULT_WEB_PAGE, "SafeSpace · Cộng đồng", "web", now),
+        )
+
+    @staticmethod
+    def _migrate_legacy_memberships(conn: sqlite3.Connection) -> None:
+        """Keep existing accounts usable by turning their former global role into Page access."""
+        now = _format_time(_utc_now())
+        users = conn.execute("SELECT user_id, role FROM auth_users").fetchall()
+        for user in users:
+            exists = conn.execute(
+                "SELECT 1 FROM page_memberships WHERE user_id = ? LIMIT 1", (user["user_id"],)
+            ).fetchone()
+            if exists:
+                continue
+            role = str(user["role"])
+            pages = [DEFAULT_YOUTUBE_PAGE] if role == "moderator" else [DEFAULT_YOUTUBE_PAGE, DEFAULT_WEB_PAGE]
+            for page_id in pages:
+                conn.execute(
+                    "INSERT OR IGNORE INTO page_memberships (user_id, page_id, role, status, created_at) VALUES (?, ?, ?, 'active', ?)",
+                    (user["user_id"], page_id, role, now),
+                )
 
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(str(self.db_path), timeout=10)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON")
         return conn
+
+    @staticmethod
+    def _user_payload(conn: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any]:
+        memberships = [
+            dict(item)
+            for item in conn.execute(
+                """
+                SELECT m.page_id, p.name AS page_name, p.platform, p.external_id, m.role, m.status,
+                       m.is_primary_moderator
+                FROM page_memberships m JOIN pages p ON p.page_id = m.page_id
+                WHERE m.user_id = ? ORDER BY p.name, m.role
+                """,
+                (row["user_id"],),
+            ).fetchall()
+        ]
+        active_roles = list(dict.fromkeys(m["role"] for m in memberships if m["status"] == "active"))
+        role_order = {"community_admin": 0, "moderator": 1, "author": 2}
+        role = min(active_roles, key=lambda item: role_order.get(item, 99)) if active_roles else str(row["role"])
+        return {
+            "user_id": str(row["user_id"]),
+            "display_name": str(row["display_name"]),
+            "email": str(row["email"]),
+            "role": role,
+            "roles": active_roles,
+            "memberships": memberships,
+            "must_change_password": bool(row["must_change_password"]),
+        }
+
+    def has_role(self, user_id: str, role: str, page_id: str | None = None) -> bool:
+        if role not in PAGE_ROLES:
+            return False
+        with self._connect() as conn:
+            if page_id:
+                row = conn.execute(
+                    "SELECT 1 FROM page_memberships WHERE user_id = ? AND page_id = ? AND role = ? AND status = 'active'",
+                    (user_id, page_id, role),
+                ).fetchone()
+            else:
+                row = conn.execute(
+                    "SELECT 1 FROM page_memberships WHERE user_id = ? AND role = ? AND status = 'active' LIMIT 1",
+                    (user_id, role),
+                ).fetchone()
+        return row is not None
+
+    def page_ids_for_role(self, user_id: str, role: str) -> list[str]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT page_id FROM page_memberships WHERE user_id = ? AND role = ? AND status = 'active' ORDER BY is_primary_moderator DESC, created_at",
+                (user_id, role),
+            ).fetchall()
+        return [str(row["page_id"]) for row in rows]
+
+    def page_id_for_external_id(self, external_id: str) -> str:
+        normalized_id = _youtube_video_id(external_id)
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT page_id FROM pages WHERE platform = 'youtube' AND external_id = ? ORDER BY created_at LIMIT 1",
+                (normalized_id,),
+            ).fetchone()
+        return str(row["page_id"]) if row else DEFAULT_YOUTUBE_PAGE
+
+    def user_by_id(self, user_id: str) -> dict[str, Any] | None:
+        with self._connect() as conn:
+            row = conn.execute("SELECT * FROM auth_users WHERE user_id = ?", (user_id,)).fetchone()
+            return self._user_payload(conn, row) if row else None
+
+    def list_pages(self, user_id: str) -> list[dict[str, Any]]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT p.page_id, p.name, p.platform, p.external_id, p.access_mode, p.created_at,
+                       GROUP_CONCAT(CASE WHEN m.status = 'active' THEN m.role END, ',') AS roles,
+                       MAX(CASE WHEN m.status = 'active' THEN 1 ELSE 0 END) AS is_member,
+                       CASE WHEN EXISTS (SELECT 1 FROM page_bans b WHERE b.page_id = p.page_id AND b.user_id = ?) THEN 'banned'
+                            ELSE MAX(CASE WHEN m.role = 'author' THEN m.status END) END AS author_status
+                FROM pages p LEFT JOIN page_memberships m ON m.page_id = p.page_id AND m.user_id = ?
+                WHERE 1 = 1
+                GROUP BY p.page_id ORDER BY p.created_at, p.name
+                """,
+                (user_id, user_id),
+            ).fetchall()
+        return [
+            {
+                "page_id": str(row["page_id"]), "name": str(row["name"]), "platform": str(row["platform"]),
+                "external_id": str(row["external_id"]), "access_mode": str(row["access_mode"]),
+                "roles": [role for role in str(row["roles"] or "").split(",") if role],
+                "is_member": bool(row["is_member"]), "author_status": row["author_status"],
+            }
+            for row in rows
+        ]
+
+    def list_admin_pages(self, user_id: str) -> list[dict[str, Any]]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT p.* FROM pages p JOIN page_memberships m ON m.page_id = p.page_id
+                WHERE m.user_id = ? AND m.role = 'community_admin' AND m.status = 'active'
+                ORDER BY p.created_at, p.name
+                """, (user_id,)
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def get_page(self, page_id: str) -> dict[str, Any] | None:
+        with self._connect() as conn:
+            row = conn.execute("SELECT * FROM pages WHERE page_id = ?", (page_id,)).fetchone()
+        return dict(row) if row else None
+
+    def manages_all_pages(self, user_id: str) -> bool:
+        with self._connect() as conn:
+            total = int(conn.execute("SELECT COUNT(*) FROM pages").fetchone()[0])
+            managed = int(conn.execute(
+                "SELECT COUNT(DISTINCT page_id) FROM page_memberships WHERE user_id = ? AND role = 'community_admin' AND status = 'active'",
+                (user_id,),
+            ).fetchone()[0])
+        return total > 0 and managed == total
+
+    def request_or_join_page(self, *, user_id: str, page_id: str) -> str:
+        now = _format_time(_utc_now())
+        with self._connect() as conn:
+            if conn.execute("SELECT 1 FROM page_bans WHERE page_id = ? AND user_id = ?", (page_id, user_id)).fetchone():
+                raise PermissionError("Bạn đã bị chặn khỏi Page này.")
+            page = conn.execute("SELECT access_mode FROM pages WHERE page_id = ?", (page_id,)).fetchone()
+            if page is None:
+                raise ValueError("Không tìm thấy Page.")
+            if page["access_mode"] == "open":
+                conn.execute(
+                    "INSERT INTO page_memberships (user_id, page_id, role, status, created_at) VALUES (?, ?, 'author', 'active', ?) ON CONFLICT(user_id, page_id, role) DO UPDATE SET status = 'active'",
+                    (user_id, page_id, now),
+                )
+                return "joined"
+            conn.execute(
+                "INSERT INTO page_access_requests (request_id, user_id, page_id, status, created_at) VALUES (?, ?, ?, 'pending', ?) ON CONFLICT(user_id, page_id) DO UPDATE SET status = 'pending', created_at = excluded.created_at",
+                (f"req-{uuid.uuid4().hex[:12]}", user_id, page_id, now),
+            )
+            conn.execute(
+                "INSERT INTO page_memberships (user_id, page_id, role, status, created_at) VALUES (?, ?, 'author', 'pending', ?) ON CONFLICT(user_id, page_id, role) DO UPDATE SET status = 'pending'",
+                (user_id, page_id, now),
+            )
+            return "pending"
+
+    def list_page_requests(self, page_id: str) -> list[dict[str, Any]]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT r.request_id, r.user_id, u.display_name, u.email, r.status, r.created_at
+                FROM page_access_requests r JOIN auth_users u ON u.user_id = r.user_id
+                WHERE r.page_id = ? AND r.status = 'pending' ORDER BY r.created_at
+                """, (page_id,)
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def ban_page_author(self, *, moderator_id: str, user_id: str, page_id: str, reason: str) -> bool:
+        with self._connect() as conn:
+            if not conn.execute("SELECT 1 FROM page_memberships WHERE user_id = ? AND page_id = ? AND role = 'moderator' AND status = 'active'", (moderator_id, page_id)).fetchone():
+                return False
+            if not conn.execute("SELECT 1 FROM page_memberships WHERE user_id = ? AND page_id = ? AND role = 'author'", (user_id, page_id)).fetchone():
+                return False
+            conn.execute("INSERT INTO page_bans (page_id, user_id, moderator_id, reason, created_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(page_id, user_id) DO UPDATE SET moderator_id = excluded.moderator_id, reason = excluded.reason, created_at = excluded.created_at", (page_id, user_id, moderator_id, reason, _format_time(_utc_now())))
+            conn.execute("UPDATE page_memberships SET status = 'rejected' WHERE page_id = ? AND user_id = ? AND role = 'author'", (page_id, user_id))
+            conn.execute("UPDATE page_access_requests SET status = 'rejected' WHERE page_id = ? AND user_id = ? AND status = 'pending'", (page_id, user_id))
+        return True
+
+    def decide_page_request(self, *, admin_id: str, request_id: str, approve: bool) -> bool:
+        now = _format_time(_utc_now())
+        with self._connect() as conn:
+            request = conn.execute(
+                "SELECT * FROM page_access_requests WHERE request_id = ? AND status = 'pending'", (request_id,)
+            ).fetchone()
+            if request is None:
+                return False
+            if not conn.execute(
+                "SELECT 1 FROM page_memberships WHERE user_id = ? AND page_id = ? AND role = 'community_admin' AND status = 'active'",
+                (admin_id, request["page_id"]),
+            ).fetchone():
+                return False
+            state = "approved" if approve else "rejected"
+            conn.execute(
+                "UPDATE page_access_requests SET status = ?, decided_by = ?, decided_at = ? WHERE request_id = ?",
+                (state, admin_id, now, request_id),
+            )
+            conn.execute(
+                "UPDATE page_memberships SET status = ? WHERE user_id = ? AND page_id = ? AND role = 'author'",
+                ("active" if approve else "rejected", request["user_id"], request["page_id"]),
+            )
+            return True
+
+    def create_page(
+        self, *, name: str, platform: str, external_id: str, access_mode: str, created_by: str, policy_text: str = ""
+    ) -> dict[str, Any]:
+        clean_name = " ".join((name or "").split())
+        if not 2 <= len(clean_name) <= 100:
+            raise ValueError("Tên Page cần có từ 2 đến 100 ký tự.")
+        if platform not in {"youtube", "web", "facebook", "instagram", "tiktok"}:
+            raise ValueError("Nền tảng Page không hợp lệ.")
+        if access_mode not in {"open", "locked"}:
+            raise ValueError("Quyền truy cập Page không hợp lệ.")
+        if platform == "youtube" and not (external_id or "").strip():
+            raise ValueError("Page YouTube cần có URL hoặc video ID để gắn bình luận được thu thập.")
+        clean_policy = (policy_text or "").strip()
+        if len(clean_policy) > 10000:
+            raise ValueError("Chính sách Page tối đa 10.000 ký tự.")
+        normalized_external_id = _youtube_video_id(external_id) if platform == "youtube" else (external_id or "").strip()
+        page_id = f"page-{uuid.uuid4().hex[:12]}"
+        now = _format_time(_utc_now())
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT INTO pages (page_id, name, platform, external_id, policy_text, access_mode, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (page_id, clean_name, platform, normalized_external_id[:300], clean_policy, access_mode, created_by, now),
+            )
+            conn.execute(
+                "INSERT INTO page_memberships (user_id, page_id, role, status, created_at) VALUES (?, ?, 'community_admin', 'active', ?)",
+                (created_by, page_id, now),
+            )
+            row = conn.execute("SELECT * FROM pages WHERE page_id = ?", (page_id,)).fetchone()
+        return dict(row)
+
+    def update_page_policy(self, *, page_id: str, policy_text: str) -> bool:
+        clean_policy = (policy_text or "").strip()
+        if len(clean_policy) > 10000:
+            raise ValueError("Chính sách Page tối đa 10.000 ký tự.")
+        with self._connect() as conn:
+            cursor = conn.execute("UPDATE pages SET policy_text = ? WHERE page_id = ?", (clean_policy, page_id))
+        return cursor.rowcount > 0
+
+    def update_page_settings(self, *, page_id: str, name: str, external_id: str, access_mode: str) -> bool:
+        clean_name = " ".join((name or "").split())
+        clean_external_id = (external_id or "").strip()
+        if not 2 <= len(clean_name) <= 100:
+            raise ValueError("Tên Page cần có từ 2 đến 100 ký tự.")
+        if access_mode not in {"open", "locked"}:
+            raise ValueError("Quyền truy cập Page không hợp lệ.")
+        with self._connect() as conn:
+            page = conn.execute("SELECT platform FROM pages WHERE page_id = ?", (page_id,)).fetchone()
+            if page is None:
+                return False
+            if page["platform"] == "youtube":
+                clean_external_id = _youtube_video_id(clean_external_id)
+                if not clean_external_id:
+                    raise ValueError("Page YouTube cần có URL hoặc video ID.")
+                duplicate = conn.execute(
+                    "SELECT 1 FROM pages WHERE platform = 'youtube' AND external_id = ? AND page_id != ?",
+                    (clean_external_id, page_id),
+                ).fetchone()
+                if duplicate:
+                    raise ValueError("Nguồn YouTube này đã được gắn với một Page khác.")
+            conn.execute(
+                "UPDATE pages SET name = ?, external_id = ?, access_mode = ? WHERE page_id = ?",
+                (clean_name, clean_external_id[:300], access_mode, page_id),
+            )
+        return True
+
+    def assign_membership(self, *, user_id: str, page_id: str, role: str, is_primary: bool = False) -> None:
+        if role not in {"author", "moderator"}:
+            raise ValueError("Chỉ có thể phân công Author hoặc Moderator qua màn hình Page.")
+        now = _format_time(_utc_now())
+        with self._connect() as conn:
+            if not conn.execute("SELECT 1 FROM auth_users WHERE user_id = ?", (user_id,)).fetchone():
+                raise ValueError("Không tìm thấy tài khoản.")
+            if not conn.execute("SELECT 1 FROM pages WHERE page_id = ?", (page_id,)).fetchone():
+                raise ValueError("Không tìm thấy Page.")
+            if role == "moderator" and is_primary:
+                conn.execute("UPDATE page_memberships SET is_primary_moderator = 0 WHERE page_id = ?", (page_id,))
+            conn.execute(
+                """
+                INSERT INTO page_memberships (user_id, page_id, role, status, is_primary_moderator, created_at)
+                VALUES (?, ?, ?, 'active', ?, ?)
+                ON CONFLICT(user_id, page_id, role) DO UPDATE SET status = 'active', is_primary_moderator = excluded.is_primary_moderator
+                """,
+                (user_id, page_id, role, int(is_primary and role == "moderator"), now),
+            )
+
+    def list_users(self, managed_page_ids: list[str]) -> list[dict[str, Any]]:
+        """List accounts and memberships visible through this Admin's managed Pages."""
+        if not managed_page_ids:
+            return []
+        placeholders = ",".join("?" for _ in managed_page_ids)
+        with self._connect() as conn:
+            rows = conn.execute(
+                f"""
+                SELECT DISTINCT u.user_id, u.display_name, u.email, u.role,
+                       u.must_change_password, u.created_at
+                FROM auth_users u JOIN page_memberships m ON m.user_id = u.user_id
+                WHERE m.page_id IN ({placeholders})
+                ORDER BY u.display_name COLLATE NOCASE
+                """, tuple(managed_page_ids)
+            ).fetchall()
+            result = []
+            for row in rows:
+                memberships = conn.execute(
+                    f"""
+                    SELECT m.page_id, p.name AS page_name, p.platform, m.role, m.status,
+                           m.is_primary_moderator
+                    FROM page_memberships m JOIN pages p ON p.page_id = m.page_id
+                    WHERE m.user_id = ? AND m.page_id IN ({placeholders})
+                    ORDER BY p.name, m.role
+                    """, (row["user_id"], *managed_page_ids)
+                ).fetchall()
+                active = any(item["status"] == "active" for item in memberships)
+                pending = any(item["status"] == "pending" for item in memberships)
+                result.append({
+                    "user_id": str(row["user_id"]),
+                    "display_name": str(row["display_name"]),
+                    "email": str(row["email"]),
+                    "role": str(row["role"]),
+                    "created_at": str(row["created_at"]),
+                    "must_change_password": bool(row["must_change_password"]),
+                    "account_status": "active" if active else "pending" if pending else "no_access",
+                    "memberships": [dict(item) for item in memberships],
+                })
+        return result
+
+    def remove_page_membership(self, *, admin_id: str, user_id: str, page_id: str, role: str) -> tuple[bool, str | None]:
+        if role not in {"author", "moderator"}:
+            return False, "Chỉ có thể gỡ quyền Author hoặc Moderator khỏi Page."
+        with self._connect() as conn:
+            if not conn.execute(
+                "SELECT 1 FROM page_memberships WHERE user_id = ? AND page_id = ? AND role = 'community_admin' AND status = 'active'",
+                (admin_id, page_id),
+            ).fetchone():
+                return False, "Bạn không quản lý Page này."
+            membership = conn.execute(
+                "SELECT 1 FROM page_memberships WHERE user_id = ? AND page_id = ? AND role = ?",
+                (user_id, page_id, role),
+            ).fetchone()
+            if membership is None:
+                return False, "Thành viên không còn được gán vào Page này."
+            if role == "moderator":
+                assigned = conn.execute(
+                    """SELECT 1 FROM moderation_appeals a JOIN comments c ON c.comment_id = a.comment_id
+                       WHERE c.page_id = ? AND a.assigned_to = ? AND a.status = 'ASSIGNED' LIMIT 1""",
+                    (page_id, user_id),
+                ).fetchone()
+                if assigned:
+                    return False, "Hãy giao kháng nghị đang chờ cho Moderator khác trước khi gỡ thành viên này."
+            if role == "author":
+                now = _format_time(_utc_now())
+                conn.execute(
+                    "UPDATE page_access_requests SET status = 'rejected', decided_by = ?, decided_at = ? WHERE user_id = ? AND page_id = ? AND status = 'pending'",
+                    (admin_id, now, user_id, page_id),
+                )
+            conn.execute(
+                "DELETE FROM page_memberships WHERE user_id = ? AND page_id = ? AND role = ?",
+                (user_id, page_id, role),
+            )
+        return True, None
+
+    def list_page_members(self, page_id: str) -> list[dict[str, Any]]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT u.user_id, u.display_name, u.email, m.role, m.status, m.is_primary_moderator
+                FROM page_memberships m JOIN auth_users u ON u.user_id = m.user_id
+                WHERE m.page_id = ? ORDER BY m.role, m.is_primary_moderator DESC, u.display_name
+                """, (page_id,)
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def has_page_membership(self, user_id: str, page_id: str) -> bool:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM page_memberships WHERE user_id = ? AND page_id = ? AND status = 'active' LIMIT 1",
+                (user_id, page_id),
+            ).fetchone()
+        return row is not None
 
     @staticmethod
     def _hash_password(password: str, salt: bytes | None = None) -> str:
@@ -106,27 +565,54 @@ class AuthStore:
             raise ValueError("Mật khẩu cần có từ 10 đến 256 ký tự.")
         return clean_email, clean_name
 
-    def create_account(self, *, email: str, display_name: str, password: str, role: str) -> dict[str, str]:
+    def create_account(
+        self, *, email: str, display_name: str, password: str, role: str,
+        must_change_password: bool = False, auto_assign: bool = True,
+    ) -> dict[str, Any]:
         if role not in {"author", "moderator"}:
             raise ValueError("Vai trò tài khoản không hợp lệ.")
         clean_email, clean_name = self._clean_account(email, display_name, password)
         user_id = f"usr-{uuid.uuid4().hex}"
         with self._connect() as conn:
             conn.execute(
-                "INSERT INTO auth_users (user_id, email, display_name, password_hash, role, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-                (user_id, clean_email, clean_name, self._hash_password(password), role, _format_time(_utc_now())),
+                "INSERT INTO auth_users (user_id, email, display_name, password_hash, role, created_at, must_change_password) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (user_id, clean_email, clean_name, self._hash_password(password), role, _format_time(_utc_now()), int(must_change_password)),
             )
             row = conn.execute("SELECT * FROM auth_users WHERE user_id = ?", (user_id,)).fetchone()
-        return _public_user(row)
+            now = _format_time(_utc_now())
+            if auto_assign:
+                default_pages = [DEFAULT_YOUTUBE_PAGE] if role == "moderator" else [DEFAULT_WEB_PAGE]
+                for page_id in default_pages:
+                    conn.execute(
+                        "INSERT OR IGNORE INTO page_memberships (user_id, page_id, role, status, created_at) VALUES (?, ?, ?, 'active', ?)",
+                        (user_id, page_id, role, now),
+                    )
+            row = conn.execute("SELECT * FROM auth_users WHERE user_id = ?", (user_id,)).fetchone()
+            payload = self._user_payload(conn, row)
+        return payload
+
+    def create_initial_community_admin(self, *, email: str, display_name: str, password: str) -> dict[str, Any]:
+        user = self.create_account(
+            email=email, display_name=display_name, password=password, role="author", auto_assign=False
+        )
+        with self._connect() as conn:
+            now = _format_time(_utc_now())
+            for page_id in (DEFAULT_YOUTUBE_PAGE, DEFAULT_WEB_PAGE):
+                conn.execute(
+                    "INSERT OR IGNORE INTO page_memberships (user_id, page_id, role, status, created_at) VALUES (?, ?, 'community_admin', 'active', ?)",
+                    (user["user_id"], page_id, now),
+                )
+            row = conn.execute("SELECT * FROM auth_users WHERE user_id = ?", (user["user_id"],)).fetchone()
+            return self._user_payload(conn, row)
 
     def register_author(self, *, email: str, display_name: str, password: str) -> dict[str, str]:
         return self.create_account(email=email, display_name=display_name, password=password, role="author")
 
-    def login(self, *, email: str, password: str, role: str) -> tuple[dict[str, str], str] | None:
+    def login(self, *, email: str, password: str, role: str | None = None) -> tuple[dict[str, Any], str] | None:
         clean_email = (email or "").strip().lower()
         with self._connect() as conn:
             row = conn.execute("SELECT * FROM auth_users WHERE email = ?", (clean_email,)).fetchone()
-        if row is None or row["role"] != role or not self._verify_password(password or "", row["password_hash"]):
+        if row is None or (role and row["role"] != role and not self.has_role(str(row["user_id"]), role)) or not self._verify_password(password or "", row["password_hash"]):
             return None
         token = secrets.token_urlsafe(32)
         token_hash = hashlib.sha256(token.encode("ascii")).hexdigest()
@@ -137,9 +623,10 @@ class AuthStore:
                 "INSERT INTO auth_sessions (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)",
                 (token_hash, row["user_id"], _format_time(now), _format_time(now + SESSION_LIFETIME)),
             )
-        return _public_user(row), token
+            payload = self._user_payload(conn, row)
+        return payload, token
 
-    def user_for_token(self, token: str | None) -> dict[str, str] | None:
+    def user_for_token(self, token: str | None) -> dict[str, Any] | None:
         if not token:
             return None
         token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
@@ -153,7 +640,35 @@ class AuthStore:
                 """,
                 (token_hash, now),
             ).fetchone()
-        return _public_user(row) if row else None
+            payload = self._user_payload(conn, row) if row else None
+        return payload
+
+    def change_password(self, *, user_id: str, current_password: str, new_password: str) -> bool:
+        if len(new_password or "") < 10 or len(new_password) > 256:
+            raise ValueError("Mật khẩu mới cần có từ 10 đến 256 ký tự.")
+        with self._connect() as conn:
+            row = conn.execute("SELECT password_hash FROM auth_users WHERE user_id = ?", (user_id,)).fetchone()
+            if row is None or not self._verify_password(current_password or "", row["password_hash"]):
+                return False
+            conn.execute(
+                "UPDATE auth_users SET password_hash = ?, must_change_password = 0 WHERE user_id = ?",
+                (self._hash_password(new_password), user_id),
+            )
+        return True
+
+    def reset_password(self, *, user_id: str, temporary_password: str) -> bool:
+        if len(temporary_password or "") < 10 or len(temporary_password) > 256:
+            raise ValueError("Mật khẩu tạm không hợp lệ.")
+        with self._connect() as conn:
+            row = conn.execute("SELECT 1 FROM auth_users WHERE user_id = ?", (user_id,)).fetchone()
+            if row is None:
+                return False
+            conn.execute(
+                "UPDATE auth_users SET password_hash = ?, must_change_password = 1 WHERE user_id = ?",
+                (self._hash_password(temporary_password), user_id),
+            )
+            conn.execute("DELETE FROM auth_sessions WHERE user_id = ?", (user_id,))
+        return True
 
     def logout(self, token: str | None) -> None:
         if not token:

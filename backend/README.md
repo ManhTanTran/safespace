@@ -10,19 +10,46 @@ py -3.11 -m backend.app.server
 
 Backend lắng nghe tại `http://127.0.0.1:8000` và tạo database `backend/safespace.db` khi chạy lần đầu. Dashboard chạy ở `http://localhost:5173`; extension được nạp từ thư mục `extension/`.
 
-## Đăng nhập Author và Moderator
+## Đăng nhập và quyền theo Page
 
-Giao diện có hai loại tài khoản riêng. Author có thể tự đăng ký bằng email và mật khẩu tại `/author`; Moderator chỉ đăng nhập bằng tài khoản được tạo riêng. Ở thư mục gốc repository, tạo tài khoản moderator trong PowerShell:
+Đăng nhập dùng chung tại `/user`. Author tự đăng ký; Moderator và Community Admin dùng tài khoản được cấp. Sau khi đăng nhập, SafeSpace mở các quyền mà tài khoản có trên từng Page. Người có nhiều vai trò có thể chọn khu vực làm việc. Tài khoản cũ được giữ lại khi backend chạy migration SQLite.
+
+Lần đầu, tạo Community Admin từ PowerShell ở thư mục gốc repository:
+
+```powershell
+py -3.11 -m backend.app.auth_admin community-admin
+```
+
+Community Admin quản lý Page ở `/admin`. Có thể tạo Page YouTube, Website, Facebook, Instagram hoặc TikTok; mở cho Author tự tham gia hoặc khóa để chờ Admin duyệt. Moderator có thể được gán vào nhiều Page, với một Moderator chính cho mỗi Page.
+
+Tạo Moderator trực tiếp từ giao diện Admin sẽ sinh một mật khẩu tạm và bắt buộc đổi khi đăng nhập lần đầu. Admin chỉ nhìn thấy mật khẩu tạm vừa tạo/reset; mật khẩu đã đổi không thể xem lại. Để tạo một Moderator nhanh trên Page YouTube demo từ PowerShell, dùng lệnh tương thích cũ:
 
 ```powershell
 py -3.11 -m backend.app.auth_admin
 ```
 
-Lệnh hỏi email, tên và mật khẩu; mật khẩu được nhập ẩn. Không có tài khoản hoặc mật khẩu mặc định. Đăng nhập tại `/user` (Review queue) hoặc `/builder` (System control). Sau khi đăng nhập, phiên được giữ trong cookie HttpOnly hết hạn sau 7 ngày; mật khẩu được băm bằng scrypt.
+Lệnh hỏi email, tên và mật khẩu; mật khẩu được nhập ẩn. Không có tài khoản hoặc mật khẩu mặc định. Sau khi đăng nhập, phiên được giữ trong cookie HttpOnly hết hạn sau 7 ngày; mật khẩu được băm bằng scrypt. Tài khoản Admin đầu tiên cần được tạo riêng bằng lệnh phía trên.
 
-Author gửi bình luận ở `/author`. Bình luận đi qua model trước; comment model gắn cờ nằm trong **Đang chờ** khi chờ LLM/moderator, và chuyển sang **Đã xử lý** sau khi được đăng hoặc ẩn. Tài khoản chỉ đọc được bình luận do chính mình gửi. Comment cũ không có liên kết tài khoản sẽ không xuất hiện trong danh sách author.
+Author gửi bình luận nội bộ ở `/author` và chọn Page có quyền Author. Bình luận đi qua model trước; comment model gắn cờ nằm trong **Đang chờ** khi chờ LLM/moderator, và chuyển sang **Đã xử lý** sau khi được đăng hoặc ẩn. Tài khoản chỉ đọc được bình luận do chính mình gửi. Comment YouTube đã thu thập được gắn vào Page có external ID trùng với video ID; nếu không khớp, comment vào Page YouTube demo. Việc gửi comment từ Author không đăng ra YouTube.
 
-Các API moderation, pipeline và Model Test yêu cầu session Moderator. Extension vẫn gửi comment YouTube qua API ingest như trước; những comment này không thuộc tài khoản Author nào. Backend tiếp tục chỉ bind loopback, nên đăng nhập này dành cho prototype trên máy local, chưa phải triển khai Internet.
+Các API moderation, pipeline và Model Test yêu cầu session Moderator; hàng đợi, chi tiết và quyết định chỉ áp dụng cho Page moderator được phân công. Comment từ YouTube Extension là danh tính người bình luận bên ngoài, không phải tài khoản Author SafeSpace. Backend tiếp tục chỉ bind loopback, nên đăng nhập này dành cho prototype trên máy local, chưa phải triển khai Internet.
+
+Author có thể kháng nghị một lần cho mỗi quyết định cuối cùng của comment mình. Kháng nghị ở trạng thái chờ cho đến khi Community Admin phân công một Moderator khác với người ra quyết định ban đầu và khác tác giả comment; lượt xem lại tạo một quyết định mới, vẫn giữ quyết định cũ trong lịch sử. Moderator của Page YouTube có thể xuất CSV chỉ gồm comment đã quyết định ẩn để thao tác ẩn/ban thủ công; SafeSpace không tự thay đổi dữ liệu trên YouTube.
+
+## Nhập comment ban đầu cho Page YouTube
+
+Trong `/admin`, mở cấu hình Page YouTube và chọn **Chọn CSV** ở phần **Nhập bình luận ban đầu**. CSV cần có tiêu đề `comment_id` và `body`; có thể thêm `author`, `video_id`, `time`. Nếu bỏ `video_id`, backend dùng video ID đã gắn với Page. Mỗi Page chỉ nhận đúng video ID đã cấu hình.
+
+Ví dụ:
+
+```csv
+comment_id,body,author,video_id,time
+UgxExample1,"Thanks for sharing this video",Alex,M7lc1UVf-VE,"2026-11-23T10:00:00Z"
+```
+
+Giao diện nhận tối đa 5.000 dòng mỗi file, gửi theo nhóm 20 comment và tự đợi khi hàng chờ model 100 mục đang đầy. Nhập lại cùng `comment_id` không tạo thêm bản ghi. Comment mới dùng chung pipeline model → LLM nếu bị gắn cờ → moderator. Moderator có thể xuất quyết định `Hidden` thành CSV để ẩn/ban thủ công trên YouTube; SafeSpace không tự thực hiện hành động trên YouTube.
+
+Quy tắc cộng đồng nhập trong cấu hình Page được truyền vào các lượt LLM mới. LLM chỉ được trích quy tắc có thật cùng cụm từ nguyên văn trong comment; backend kiểm tra hai đoạn trích trước khi lưu. Đây là đối chiếu trực tiếp với quy tắc của Page, chưa phải RAG.
 
 ## Luồng phân tích
 
@@ -38,7 +65,7 @@ Danh sách moderator hỗ trợ `GET /api/moderation/queue?order=priority|oldest
 
 ## Xóa dữ liệu thử nghiệm cục bộ
 
-Trong **Review queue**, chọn **Xóa dữ liệu cũ** để xóa bình luận, điểm model, moderation cases và quyết định đã lưu trong SQLite cục bộ. Giao diện yêu cầu xác nhận; thao tác không thể hoàn tác. Hãy dừng quét extension trước để extension không gửi lại bình luận cũ. Nếu model đang xử lý bình luận, backend từ chối xóa và yêu cầu chờ xử lý xong. Các case mẫu `SS-...` chỉ bị ẩn trong giao diện và có thể bật lại; file model không bị xóa.
+Trong **Review queue**, chọn **Xóa dữ liệu cũ** để xóa bình luận, điểm model, moderation cases, quyết định và kháng nghị đã lưu trong SQLite cục bộ. Giao diện yêu cầu xác nhận; thao tác không thể hoàn tác. Hãy dừng quét extension trước để extension không gửi lại bình luận cũ. Nếu model đang xử lý bình luận, backend từ chối xóa và yêu cầu chờ xử lý xong. Các case mẫu `SS-...` chỉ bị ẩn trong giao diện và có thể bật lại; file model không bị xóa.
 
 ## Phạm vi an toàn
 
@@ -93,4 +120,4 @@ Trong giao diện **`/builder`**, mở phần kiểm tra model, tải CSV đã g
 
 Kết quả so sánh hai cách: model hiện tại và model + LLM. Bản kết hợp chỉ gọi LLM nếu một hoặc nhiều điểm nhãn của model nằm trong khoảng ngưỡng ± `LLM_UNCERTAINTY_MARGIN` (mặc định 0.15); các comment model đã chắc không tạo API call. Khi bạn bấm chạy, model local chấm toàn bộ dataset còn OpenRouter chỉ nhận các comment chưa chắc. Chi phí hiển thị là chi phí thực tế của các lượt gọi LLM đó. Nội dung dataset và kết quả chỉ giữ tạm trong bộ nhớ backend. Bài test không thay đổi quyết định moderation thật.
 
-Trong luồng moderation thật, comment từ YouTube Extension và comment đăng từ dashboard đều được lưu rồi chấm bằng model trước. Comment model đánh giá sạch được publish mà không gọi LLM. Comment model gắn cờ sẽ bị giữ lại (HELD), đưa vào hàng chờ LLM chạy nền tối đa 2 lượt cùng lúc; lỗi LLM giữ nguyên trạng thái cần moderator xem xét. LLM chỉ đưa ra ý kiến thứ hai, không tự publish hoặc ẩn comment. Phản hồi LLM gồm sáu nhãn tiếng Anh, phần nhận định tiếng Việt, tối đa ba trích dẫn nguyên văn kèm giải thích và tối đa ba điểm cụ thể để moderator kiểm tra. Backend xác minh trích dẫn có trong comment trước khi lưu. Hệ thống hiện chưa nối kho chính sách/RAG nên không trích dẫn mã điều khoản.
+Trong luồng moderation thật, comment từ YouTube Extension và comment đăng từ dashboard đều được lưu rồi chấm bằng model trước. Comment model đánh giá sạch được publish mà không gọi LLM. Comment model gắn cờ sẽ bị giữ lại (HELD), đưa vào hàng chờ LLM chạy nền tối đa 2 lượt cùng lúc; lỗi LLM giữ nguyên trạng thái cần moderator xem xét. LLM chỉ đưa ra ý kiến thứ hai, không tự publish hoặc ẩn comment. Phản hồi LLM gồm sáu nhãn tiếng Anh, phần nhận định tiếng Việt, tối đa ba trích dẫn nguyên văn kèm giải thích và tối đa ba điểm cụ thể để moderator kiểm tra. Nếu Page có chính sách đã lưu, LLM được đối chiếu trực tiếp với nội dung đó; backend xác minh cả trích dẫn chính sách lẫn đoạn bình luận trước khi lưu. Chưa có RAG hoặc dẫn chiếu mã điều khoản.

@@ -1,9 +1,10 @@
 import { useMemo, useState } from 'react';
 import { Check, CircleAlert, Clock3, Inbox, MessageCircle, RotateCcw, Search, Sparkles } from 'lucide-react';
-import { LlmExplanation, type LlmEvidenceItem } from './LlmExplanation';
+import { LlmExplanation, type LlmEvidenceItem, type LlmPolicyReference } from './LlmExplanation';
 
 export type PipelineComment = {
   comment_id: string;
+  page_id?: string;
   video_id: string;
   source: string;
   author: string;
@@ -22,6 +23,7 @@ export type PipelineComment = {
   llm_labels: Record<string, boolean> | null;
   llm_reason: string | null;
   llm_evidence?: LlmEvidenceItem[] | null;
+  llm_policy_references?: LlmPolicyReference[] | null;
   llm_moderator_checks?: string[] | null;
   llm_cost_usd: number | null;
   llm_error_code: string | null;
@@ -163,7 +165,7 @@ export function PipelineLiveView({ backendOnline, llmConfigured, comments, total
     selectedComment?.llm_status === 'COMPLETED'
     && selectedComment.content_status === 'HELD'
     && !selectedComment.decision
-    && selectedComment.llm_moderator_checks == null,
+    && (selectedComment.llm_moderator_checks == null || selectedComment.llm_policy_references == null),
   );
 
   const filters: FilterKey[] = ['all', 'waiting_model', 'model_running', 'waiting_llm', 'llm_running', 'llm_failed', 'review', 'published', 'hidden', 'model_failed'];
@@ -222,7 +224,7 @@ export function PipelineLiveView({ backendOnline, llmConfigured, comments, total
                       <strong>{selectedComment.llm_status === 'PENDING' ? 'Đang chờ LLM' : selectedComment.llm_status === 'PROCESSING' ? 'LLM đang xem xét' : selectedComment.llm_status === 'FAILED' ? 'LLM không trả kết quả' : llmDone ? 'LLM đã đưa ý kiến' : 'LLM chưa được yêu cầu'}</strong>
                       <small>{selectedComment.llm_status === 'FAILED' ? llmErrorMessage(selectedComment.llm_error_code) : selectedComment.llm_status === 'COMPLETED' ? 'Xem nhãn, bằng chứng và giải thích bên dưới.' : selectedComment.llm_reason || 'LLM chỉ góp ý, không tự quyết định đăng hoặc ẩn.'}</small>
                       {selectedComment.llm_status === 'COMPLETED' && <small className="pipeline-llm-labels">Nhãn LLM: {Object.entries(selectedComment.llm_labels ?? {}).filter(([, value]) => value).map(([label]) => labelNames[label] || label).join(', ') || 'Không có nhãn'}</small>}
-                      {selectedComment.llm_status === 'COMPLETED' && <LlmExplanation evidence={selectedComment.llm_evidence} reason={selectedComment.llm_reason} moderatorChecks={selectedComment.llm_moderator_checks} hasPositiveLabels={Object.values(selectedComment.llm_labels ?? {}).some(Boolean)} compact showAdvisory />}
+                      {selectedComment.llm_status === 'COMPLETED' && <LlmExplanation evidence={selectedComment.llm_evidence} policyReferences={selectedComment.llm_policy_references} reason={selectedComment.llm_reason} moderatorChecks={selectedComment.llm_moderator_checks} hasPositiveLabels={Object.values(selectedComment.llm_labels ?? {}).some(Boolean)} compact showAdvisory />}
                       {selectedComment.llm_status === 'FAILED' && <small>{[
                         selectedComment.llm_attempts ? `Đã thử ${selectedComment.llm_attempts} lượt` : '',
                         selectedComment.llm_provider,

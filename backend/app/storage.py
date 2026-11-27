@@ -74,6 +74,7 @@ class SafeSpaceStore:
                     comment_id TEXT PRIMARY KEY,
                     idempotency_key TEXT UNIQUE NOT NULL,
                     payload_hash TEXT NOT NULL,
+                    page_id TEXT NOT NULL DEFAULT 'page-youtube-demo',
                     video_id TEXT NOT NULL,
                     source TEXT NOT NULL,
                     author TEXT NOT NULL,
@@ -93,6 +94,7 @@ class SafeSpaceStore:
                     llm_labels_json TEXT,
                     llm_reason TEXT,
                     llm_evidence_json TEXT,
+                    llm_policy_references_json TEXT,
                     llm_moderator_checks_json TEXT,
                     llm_uncertainty TEXT,
                     llm_cost_usd REAL,
@@ -105,6 +107,10 @@ class SafeSpaceStore:
                     llm_prompt_tokens INTEGER,
                     llm_completion_tokens INTEGER,
                     created_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS page_posts (
+                    post_id TEXT PRIMARY KEY, page_id TEXT NOT NULL, author_id TEXT NOT NULL,
+                    author_name TEXT NOT NULL, body TEXT NOT NULL, created_at TEXT NOT NULL
                 );
 
                 CREATE TABLE IF NOT EXISTS moderation_cases (
@@ -129,7 +135,26 @@ class SafeSpaceStore:
                     reason TEXT NOT NULL,
                     explanation TEXT NOT NULL DEFAULT '',
                     actor_id TEXT NOT NULL,
+                    appeal_id TEXT,
                     created_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS moderation_appeals (
+                    appeal_id TEXT PRIMARY KEY,
+                    decision_id TEXT UNIQUE NOT NULL,
+                    case_id TEXT NOT NULL,
+                    comment_id TEXT NOT NULL,
+                    author_user_id TEXT NOT NULL,
+                    original_actor_id TEXT NOT NULL,
+                    reason TEXT NOT NULL,
+                    status TEXT NOT NULL CHECK (status IN ('PENDING_ASSIGNMENT', 'ASSIGNED', 'RESOLVED')),
+                    assigned_to TEXT,
+                    outcome TEXT,
+                    explanation TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    FOREIGN KEY (decision_id) REFERENCES moderation_decisions(decision_id),
+                    FOREIGN KEY (case_id) REFERENCES moderation_cases(case_id),
+                    FOREIGN KEY (comment_id) REFERENCES comments(comment_id)
                 );
                 """
             )
@@ -137,11 +162,13 @@ class SafeSpaceStore:
                 row["name"] for row in conn.execute("PRAGMA table_info(comments)").fetchall()
             }
             migrations = {
+                "page_id": "TEXT NOT NULL DEFAULT 'page-youtube-demo'",
                 "author_user_id": "TEXT",
                 "llm_status": "TEXT NOT NULL DEFAULT 'NOT_REQUESTED'",
                 "llm_labels_json": "TEXT",
                 "llm_reason": "TEXT",
                 "llm_evidence_json": "TEXT",
+                "llm_policy_references_json": "TEXT",
                 "llm_moderator_checks_json": "TEXT",
                 "llm_uncertainty": "TEXT",
                 "llm_cost_usd": "REAL",
@@ -157,7 +184,11 @@ class SafeSpaceStore:
             for name, declaration in migrations.items():
                 if name not in existing_columns:
                     conn.execute(f"ALTER TABLE comments ADD COLUMN {name} {declaration}")
+            conn.execute(
+                "UPDATE comments SET page_id = 'page-community-demo' WHERE source = 'SafeSpace Dashboard' AND page_id = 'page-youtube-demo'"
+            )
             conn.execute("CREATE INDEX IF NOT EXISTS idx_comments_author_user_id ON comments(author_user_id)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_comments_page_created ON comments(page_id, created_at)")
             case_columns = {
                 row["name"] for row in conn.execute("PRAGMA table_info(moderation_cases)").fetchall()
             }
@@ -168,6 +199,8 @@ class SafeSpaceStore:
             }
             if "explanation" not in decision_columns:
                 conn.execute("ALTER TABLE moderation_decisions ADD COLUMN explanation TEXT NOT NULL DEFAULT ''")
+            if "appeal_id" not in decision_columns:
+                conn.execute("ALTER TABLE moderation_decisions ADD COLUMN appeal_id TEXT")
 
     def _recover_interrupted_analyses(self) -> None:
         """Return jobs claimed by a previous, interrupted server process to the queue."""
@@ -232,6 +265,7 @@ class SafeSpaceStore:
         author_user_id: str | None = None,
         source: str = "YouTube Video",
         video_id: str = "unknown",
+        page_id: str = "page-youtube-demo",
         time_label: str = "Recently",
         external_comment_id: str | None = None,
     ) -> tuple[int, dict[str, Any], bool]:
@@ -283,6 +317,7 @@ class SafeSpaceStore:
                         "llm_labels": json.loads(existing["llm_labels_json"]) if existing["llm_labels_json"] else None,
                         "llm_reason": existing["llm_reason"],
                         "llm_evidence": json.loads(existing["llm_evidence_json"]) if existing["llm_evidence_json"] else None,
+                        "llm_policy_references": json.loads(existing["llm_policy_references_json"]) if existing["llm_policy_references_json"] else None,
                         "llm_moderator_checks": json.loads(existing["llm_moderator_checks_json"]) if existing["llm_moderator_checks_json"] else None,
                         "llm_cost_usd": existing["llm_cost_usd"],
                         "llm_error_code": existing["llm_error_code"],
@@ -320,17 +355,18 @@ class SafeSpaceStore:
             conn.execute(
                 """
                 INSERT INTO comments (
-                    comment_id, idempotency_key, payload_hash, video_id, source,
+                    comment_id, idempotency_key, payload_hash, page_id, video_id, source,
                     author, author_user_id, initials, published_time, body, content_status,
                     analysis_status, content_version, routing_reason, release_id,
                     score_source, scores_json, flagged_labels_json,
                     llm_status, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     comment_id,
                     idempotency_key,
                     payload_hash,
+                    page_id or "page-youtube-demo",
                     video_id or "unknown",
                     source or "YouTube Video",
                     author or "YouTube User",
@@ -450,10 +486,11 @@ class SafeSpaceStore:
         with self._lock, self._connect() as conn:
             rows = conn.execute(
                 """
-                SELECT comment_id, body, llm_attempts FROM comments
-                WHERE llm_status = 'PENDING' AND analysis_status = 'COMPLETED'
-                    AND content_status = 'HELD'
-                ORDER BY created_at, comment_id LIMIT ?
+                SELECT c.comment_id, c.body, c.llm_attempts, COALESCE(p.policy_text, '') AS policy_text
+                FROM comments c LEFT JOIN pages p ON p.page_id = c.page_id
+                WHERE c.llm_status = 'PENDING' AND c.analysis_status = 'COMPLETED'
+                    AND c.content_status = 'HELD'
+                ORDER BY c.created_at, c.comment_id LIMIT ?
                 """,
                 (limit,),
             ).fetchall()
@@ -480,6 +517,7 @@ class SafeSpaceStore:
                         self._classify_llm_with_retries,
                         row["comment_id"],
                         row["body"],
+                        row["policy_text"],
                         int(row["llm_attempts"]) + 1,
                     ),
                 )
@@ -498,13 +536,13 @@ class SafeSpaceStore:
         return len(claimed_rows)
 
     def _classify_llm_with_retries(
-        self, comment_id: str, body: str, attempts: int
+        self, comment_id: str, body: str, policy_text: str, attempts: int
     ) -> tuple[dict[str, Any] | None, OpenRouterError | None]:
         assert self.openrouter is not None
         current_attempt = attempts
         while True:
             try:
-                return self.openrouter.classify(body), None
+                return self.openrouter.classify(body, policy_text), None
             except OpenRouterError as exc:
                 if exc.code in LLM_RETRY_ONCE_ERRORS:
                     retry_limit = MAX_LLM_FORMAT_ATTEMPTS
@@ -541,7 +579,8 @@ class SafeSpaceStore:
                     """
                     UPDATE comments
                     SET llm_status = 'COMPLETED', llm_labels_json = ?, llm_reason = ?,
-                        llm_evidence_json = ?, llm_moderator_checks_json = ?, llm_uncertainty = NULL,
+                        llm_evidence_json = ?, llm_policy_references_json = ?,
+                        llm_moderator_checks_json = ?, llm_uncertainty = NULL,
                         llm_cost_usd = ?, llm_error_code = NULL,
                         llm_generation_id = ?, llm_provider = ?, llm_model = ?,
                         llm_finish_reason = ?, llm_prompt_tokens = ?, llm_completion_tokens = ?
@@ -551,6 +590,7 @@ class SafeSpaceStore:
                         json.dumps(labels),
                         str(result.get("reason", ""))[:800],
                         json.dumps(result.get("evidence", []), ensure_ascii=False),
+                        json.dumps(result.get("policy_references", []), ensure_ascii=False),
                         json.dumps(result.get("moderator_checks", []), ensure_ascii=False),
                         result.get("cost_usd"),
                         result.get("generation_id"),
@@ -650,13 +690,14 @@ class SafeSpaceStore:
                 UPDATE comments
                 SET llm_status = 'PENDING', llm_attempts = 0,
                     llm_labels_json = NULL, llm_reason = NULL, llm_evidence_json = NULL,
+                    llm_policy_references_json = NULL,
                     llm_moderator_checks_json = NULL, llm_uncertainty = NULL, llm_cost_usd = NULL,
                     llm_error_code = NULL, llm_generation_id = NULL, llm_provider = NULL,
                     llm_model = NULL, llm_finish_reason = NULL,
                     llm_prompt_tokens = NULL, llm_completion_tokens = NULL
                 WHERE comment_id = ? AND (
                     llm_status = 'FAILED'
-                    OR (llm_status = 'COMPLETED' AND (llm_evidence_json IS NULL OR llm_moderator_checks_json IS NULL))
+                    OR (llm_status = 'COMPLETED' AND (llm_evidence_json IS NULL OR llm_moderator_checks_json IS NULL OR llm_policy_references_json IS NULL))
                 )
                 """,
                 (comment_id,),
@@ -793,12 +834,17 @@ class SafeSpaceStore:
             )
         } | {"total_cases": int(case_row["total_cases"] or 0)}
 
-    def count_comments(self) -> int:
+    def count_comments(self, page_id: str | None = None) -> int:
         with self._lock, self._connect() as conn:
-            row = conn.execute("SELECT COUNT(*) AS cnt FROM comments").fetchone()
+            if page_id:
+                row = conn.execute("SELECT COUNT(*) AS cnt FROM comments WHERE page_id = ?", (page_id,)).fetchone()
+            else:
+                row = conn.execute("SELECT COUNT(*) AS cnt FROM comments").fetchone()
         return int(row["cnt"] or 0)
 
-    def list_pipeline_comments(self, limit: int = 200, order: str = "newest") -> tuple[list[dict[str, Any]], int]:
+    def list_pipeline_comments(
+        self, limit: int = 200, order: str = "newest", page_ids: list[str] | None = None
+    ) -> tuple[list[dict[str, Any]], int]:
         order_by = {
             "newest": "c.created_at DESC, c.comment_id DESC",
             "oldest": "c.created_at ASC, c.comment_id ASC",
@@ -807,16 +853,24 @@ class SafeSpaceStore:
             raise ValueError(f"Thứ tự sắp xếp không hợp lệ: {order}")
 
         safe_limit = max(1, min(int(limit), 500))
+        page_clause = ""
+        params: tuple[Any, ...] = ()
+        if page_ids is not None:
+            if not page_ids:
+                return [], 0
+            page_clause = f"WHERE c.page_id IN ({','.join('?' for _ in page_ids)})"
+            params = tuple(page_ids)
         with self._lock, self._connect() as conn:
-            total_row = conn.execute("SELECT COUNT(*) AS cnt FROM comments").fetchone()
+            total_row = conn.execute(f"SELECT COUNT(*) AS cnt FROM comments c {page_clause}", params).fetchone()
             rows = conn.execute(
                 f"""
                 SELECT
-                    c.comment_id, c.video_id, c.source, c.author, c.initials,
+                    c.comment_id, c.page_id, c.video_id, c.source, c.author, c.initials,
                     c.published_time, c.body, c.created_at,
                     c.content_status, c.analysis_status, c.routing_reason,
                     c.release_id, c.score_source, c.scores_json, c.flagged_labels_json,
                     c.llm_status, c.llm_labels_json, c.llm_reason, c.llm_evidence_json,
+                    c.llm_policy_references_json,
                     c.llm_moderator_checks_json,
                     c.llm_cost_usd,
                     c.llm_error_code, c.llm_attempts, c.llm_generation_id, c.llm_provider,
@@ -825,15 +879,17 @@ class SafeSpaceStore:
                     mc.decision, mc.reason AS moderator_reason, mc.updated_at AS case_updated_at
                 FROM comments c
                 LEFT JOIN moderation_cases mc ON mc.comment_id = c.comment_id
+                {page_clause}
                 ORDER BY {order_by}
                 LIMIT ?
                 """,
-                (safe_limit,),
+                (*params, safe_limit),
             ).fetchall()
 
         items = [
             {
                 "comment_id": row["comment_id"],
+                "page_id": row["page_id"],
                 "video_id": row["video_id"],
                 "source": row["source"],
                 "author": row["author"],
@@ -852,6 +908,7 @@ class SafeSpaceStore:
                 "llm_labels": json.loads(row["llm_labels_json"]) if row["llm_labels_json"] else None,
                 "llm_reason": row["llm_reason"],
                 "llm_evidence": json.loads(row["llm_evidence_json"]) if row["llm_evidence_json"] else None,
+                "llm_policy_references": json.loads(row["llm_policy_references_json"]) if row["llm_policy_references_json"] else None,
                 "llm_moderator_checks": json.loads(row["llm_moderator_checks_json"]) if row["llm_moderator_checks_json"] else None,
                 "llm_cost_usd": row["llm_cost_usd"],
                 "llm_error_code": row["llm_error_code"],
@@ -880,13 +937,17 @@ class SafeSpaceStore:
             rows = conn.execute(
                 """
                 SELECT
-                    c.comment_id, c.video_id, c.source, c.author, c.body, c.created_at,
+                    c.comment_id, c.page_id, c.video_id, c.source, c.author, c.body, c.created_at,
                     c.content_status, c.analysis_status, c.routing_reason,
                     c.score_source, c.release_id, c.flagged_labels_json,
                     c.llm_status, c.llm_labels_json, c.llm_reason,
                     c.llm_evidence_json, c.llm_error_code,
+                    c.llm_policy_references_json,
                     mc.review_status, mc.decision, mc.decision_explanation, mc.reason AS moderator_reason,
-                    mc.updated_at AS reviewed_at
+                    mc.updated_at AS reviewed_at,
+                    (SELECT a.appeal_id FROM moderation_appeals a WHERE a.comment_id = c.comment_id ORDER BY a.created_at DESC LIMIT 1) AS appeal_id,
+                    (SELECT a.status FROM moderation_appeals a WHERE a.comment_id = c.comment_id ORDER BY a.created_at DESC LIMIT 1) AS appeal_status,
+                    (SELECT a.outcome FROM moderation_appeals a WHERE a.comment_id = c.comment_id ORDER BY a.created_at DESC LIMIT 1) AS appeal_outcome
                 FROM comments c
                 LEFT JOIN moderation_cases mc ON mc.comment_id = c.comment_id
                 WHERE c.author_user_id = ?
@@ -923,6 +984,7 @@ class SafeSpaceStore:
             items.append(
                 {
                     "comment_id": row["comment_id"],
+                    "page_id": row["page_id"],
                     "video_id": row["video_id"],
                     "source": row["source"],
                     "author": row["author"],
@@ -938,17 +1000,197 @@ class SafeSpaceStore:
                     "llm_labels": json.loads(row["llm_labels_json"]) if row["llm_labels_json"] else None,
                     "llm_reason": row["llm_reason"],
                     "llm_evidence": json.loads(row["llm_evidence_json"]) if row["llm_evidence_json"] else None,
+                    "llm_policy_references": json.loads(row["llm_policy_references_json"]) if row["llm_policy_references_json"] else None,
                     "llm_error_code": row["llm_error_code"],
                     "moderator_decision": row["decision"],
                     "moderator_reason": row["moderator_reason"],
                     "decision_explanation": row["decision_explanation"],
                     "reviewed_at": row["reviewed_at"],
+                    "appeal_id": row["appeal_id"],
+                    "appeal_status": row["appeal_status"],
+                    "appeal_outcome": row["appeal_outcome"],
                     "status_key": status_key,
                     "status_label": status_label,
                     "bucket": bucket,
                 }
             )
         return items
+
+    def list_page_posts(self, page_id: str) -> list[dict[str, Any]]:
+        with self._lock, self._connect() as conn:
+            rows = conn.execute("SELECT post_id, page_id, author_name, body, created_at FROM page_posts WHERE page_id = ? ORDER BY created_at DESC LIMIT 100", (page_id,)).fetchall()
+        return [dict(row) for row in rows]
+
+    def create_page_post(self, page_id: str, author_id: str, author_name: str, body: str) -> dict[str, Any]:
+        post = {"post_id": f"post-{uuid.uuid4().hex}", "page_id": page_id, "author_name": author_name, "body": body.strip(), "created_at": _utc_now()}
+        with self._lock, self._connect() as conn:
+            conn.execute("INSERT INTO page_posts (post_id, page_id, author_id, author_name, body, created_at) VALUES (?, ?, ?, ?, ?, ?)", (post["post_id"], page_id, author_id, author_name, post["body"], post["created_at"]))
+        return post
+
+    def list_author_page_comments(self, page_id: str, limit: int | None = 100) -> list[dict[str, Any]]:
+        """Return visible comments for an Author's accessible Page feed."""
+        safe_limit = max(1, min(int(limit), 1000)) if limit is not None else -1
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT comment_id, author, initials, body, source, created_at, published_time
+                FROM comments
+                WHERE page_id = ? AND (content_status = 'PUBLISHED' OR (author_user_id IS NOT NULL AND content_status IN ('PENDING', 'HELD')))
+                ORDER BY created_at DESC, comment_id DESC
+                LIMIT ?
+                """,
+                (page_id, safe_limit),
+            ).fetchall()
+        return [
+            {
+                "comment_id": row["comment_id"],
+                "author": row["author"],
+                "initials": row["initials"],
+                "body": row["body"],
+                "source": row["source"],
+                "created_at": row["created_at"],
+                "published_time": row["published_time"],
+            }
+            for row in rows
+        ]
+
+    def create_appeal(self, *, comment_id: str, author_user_id: str, reason: str) -> tuple[int, dict[str, Any]]:
+        clean_reason = (reason or "").strip()
+        if not clean_reason:
+            return 422, {"code": "MISSING_APPEAL_REASON", "message": "Hãy giải thích ngắn gọn lý do kháng nghị."}
+        if len(clean_reason) > 2000:
+            return 422, {"code": "APPEAL_REASON_TOO_LONG", "message": "Lý do kháng nghị tối đa 2.000 ký tự."}
+        now = _utc_now()
+        with self._lock, self._connect() as conn:
+            comment = conn.execute(
+                """
+                SELECT c.author_user_id, mc.case_id, mc.review_status
+                FROM comments c LEFT JOIN moderation_cases mc ON mc.comment_id = c.comment_id
+                WHERE c.comment_id = ?
+                """, (comment_id,)
+            ).fetchone()
+            if comment is None:
+                return 404, {"code": "COMMENT_NOT_FOUND", "message": "Không tìm thấy bình luận này."}
+            if comment["author_user_id"] != author_user_id:
+                return 403, {"code": "NOT_COMMENT_AUTHOR", "message": "Chỉ tác giả của bình luận mới được gửi kháng nghị."}
+            if not comment["case_id"] or comment["review_status"] != "RESOLVED":
+                return 409, {"code": "NO_FINAL_DECISION", "message": "Bình luận chưa có quyết định cuối cùng để kháng nghị."}
+            decision = conn.execute(
+                "SELECT decision_id, actor_id, action FROM moderation_decisions WHERE case_id = ? ORDER BY created_at DESC LIMIT 1",
+                (comment["case_id"],),
+            ).fetchone()
+            if decision is None:
+                return 409, {"code": "DECISION_NOT_FOUND", "message": "Không tìm thấy lịch sử quyết định để kháng nghị."}
+            appeal_id = f"appeal-{uuid.uuid4().hex[:12]}"
+            try:
+                conn.execute(
+                    """
+                    INSERT INTO moderation_appeals (
+                        appeal_id, decision_id, case_id, comment_id, author_user_id, original_actor_id,
+                        reason, status, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, 'PENDING_ASSIGNMENT', ?, ?)
+                    """,
+                    (appeal_id, decision["decision_id"], comment["case_id"], comment_id, author_user_id,
+                     decision["actor_id"], clean_reason, now, now),
+                )
+            except sqlite3.IntegrityError:
+                return 409, {"code": "APPEAL_ALREADY_SUBMITTED", "message": "Bạn đã gửi kháng nghị cho quyết định này rồi."}
+        return 201, {"appeal_id": appeal_id, "status": "PENDING_ASSIGNMENT", "message": "Đã gửi kháng nghị. Community Admin sẽ phân công moderator khác xem xét."}
+
+    def list_page_appeals(self, page_id: str) -> list[dict[str, Any]]:
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT a.appeal_id, a.case_id, a.comment_id, a.author_user_id, a.original_actor_id,
+                       a.reason AS appeal_reason, a.status, a.assigned_to, a.outcome, a.explanation,
+                       a.created_at, c.page_id, c.video_id, c.author AS comment_author, c.body,
+                       mc.decision AS original_decision, original.explanation AS original_explanation,
+                       reviewer.display_name AS assigned_name
+                FROM moderation_appeals a JOIN comments c ON c.comment_id = a.comment_id
+                JOIN moderation_cases mc ON mc.case_id = a.case_id
+                JOIN moderation_decisions original ON original.decision_id = a.decision_id
+                LEFT JOIN auth_users reviewer ON reviewer.user_id = a.assigned_to
+                WHERE c.page_id = ? AND a.status != 'RESOLVED'
+                ORDER BY a.created_at
+                """, (page_id,)
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def assign_appeal(self, *, page_id: str, appeal_id: str, moderator_id: str) -> tuple[int, dict[str, Any]]:
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                """
+                SELECT a.* FROM moderation_appeals a JOIN comments c ON c.comment_id = a.comment_id
+                WHERE a.appeal_id = ? AND c.page_id = ? AND a.status = 'PENDING_ASSIGNMENT'
+                """, (appeal_id, page_id)
+            ).fetchone()
+            if row is None:
+                return 404, {"code": "APPEAL_NOT_FOUND", "message": "Kháng nghị không còn chờ phân công."}
+            if moderator_id in {str(row["author_user_id"]), str(row["original_actor_id"])}:
+                return 422, {"code": "APPEAL_REVIEWER_NOT_INDEPENDENT", "message": "Người xem lại phải khác tác giả comment và moderator đã quyết định ban đầu."}
+            conn.execute(
+                "UPDATE moderation_appeals SET status = 'ASSIGNED', assigned_to = ?, updated_at = ? WHERE appeal_id = ? AND status = 'PENDING_ASSIGNMENT'",
+                (moderator_id, _utc_now(), appeal_id),
+            )
+        return 200, {"appeal_id": appeal_id, "status": "ASSIGNED", "assigned_to": moderator_id}
+
+    def list_assigned_appeals(self, *, page_id: str, moderator_id: str) -> list[dict[str, Any]]:
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT a.appeal_id, a.case_id, a.comment_id, a.reason AS appeal_reason, a.created_at,
+                       c.video_id, c.author AS comment_author, c.body, mc.decision AS original_decision,
+                       original.explanation AS original_explanation
+                FROM moderation_appeals a JOIN comments c ON c.comment_id = a.comment_id
+                JOIN moderation_cases mc ON mc.case_id = a.case_id
+                JOIN moderation_decisions original ON original.decision_id = a.decision_id
+                WHERE c.page_id = ? AND a.assigned_to = ? AND a.status = 'ASSIGNED'
+                ORDER BY a.created_at
+                """, (page_id, moderator_id)
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def resolve_appeal(self, *, appeal_id: str, actor_id: str, action: str, explanation: str) -> tuple[int, dict[str, Any]]:
+        action_map = {"APPROVE": ("Approved", "PUBLISHED"), "HIDE": ("Hidden", "HIDDEN")}
+        if action not in action_map:
+            return 422, {"code": "INVALID_APPEAL_ACTION", "message": "Chọn Approve hoặc Hide khi xem lại kháng nghị."}
+        clean_explanation = (explanation or "").strip()
+        if not clean_explanation:
+            return 422, {"code": "MISSING_EXPLANATION", "message": "Hãy ghi lý do cho kết quả xem lại."}
+        if len(clean_explanation) > 2000:
+            return 422, {"code": "EXPLANATION_TOO_LONG", "message": "Giải thích tối đa 2.000 ký tự."}
+        now = _utc_now()
+        decision, visibility = action_map[action]
+        with self._lock, self._connect() as conn:
+            appeal = conn.execute(
+                "SELECT * FROM moderation_appeals WHERE appeal_id = ? AND status = 'ASSIGNED' AND assigned_to = ?",
+                (appeal_id, actor_id),
+            ).fetchone()
+            if appeal is None:
+                return 404, {"code": "APPEAL_NOT_ASSIGNED", "message": "Kháng nghị này chưa được giao cho bạn hoặc đã được xử lý."}
+            if actor_id in {appeal["author_user_id"], appeal["original_actor_id"]}:
+                return 403, {"code": "APPEAL_REVIEWER_NOT_INDEPENDENT", "message": "Bạn không thể xem lại quyết định của chính mình hoặc comment của mình."}
+            case = conn.execute("SELECT row_version FROM moderation_cases WHERE case_id = ?", (appeal["case_id"],)).fetchone()
+            if case is None:
+                return 404, {"code": "CASE_NOT_FOUND", "message": "Không tìm thấy case gốc."}
+            new_version = int(case["row_version"]) + 1
+            conn.execute(
+                "UPDATE moderation_cases SET decision = ?, review_status = 'RESOLVED', ui_status = 'decided', reason = 'Appeal review', decision_explanation = ?, row_version = ?, updated_at = ? WHERE case_id = ?",
+                (decision, clean_explanation, new_version, now, appeal["case_id"]),
+            )
+            conn.execute(
+                "UPDATE comments SET content_status = ?, content_version = content_version + 1 WHERE comment_id = ?",
+                (visibility, appeal["comment_id"]),
+            )
+            conn.execute(
+                "INSERT INTO moderation_decisions (decision_id, case_id, action, reason, explanation, actor_id, appeal_id, created_at) VALUES (?, ?, ?, 'Appeal review', ?, ?, ?, ?)",
+                (f"dec-{uuid.uuid4().hex[:10]}", appeal["case_id"], decision, clean_explanation, actor_id, appeal_id, now),
+            )
+            conn.execute(
+                "UPDATE moderation_appeals SET status = 'RESOLVED', outcome = ?, explanation = ?, updated_at = ? WHERE appeal_id = ?",
+                (decision, clean_explanation, now, appeal_id),
+            )
+        return 200, {"appeal_id": appeal_id, "outcome": decision, "row_version": new_version}
 
     def clear_all_comment_data(self) -> tuple[bool, dict[str, int]]:
         """Clear local test records only when model and LLM workers are idle."""
@@ -964,13 +1206,34 @@ class SafeSpaceStore:
                 "comments": int(conn.execute("SELECT COUNT(*) FROM comments").fetchone()[0]),
                 "cases": int(conn.execute("SELECT COUNT(*) FROM moderation_cases").fetchone()[0]),
                 "decisions": int(conn.execute("SELECT COUNT(*) FROM moderation_decisions").fetchone()[0]),
+                "appeals": int(conn.execute("SELECT COUNT(*) FROM moderation_appeals").fetchone()[0]),
             }
+            conn.execute("DELETE FROM moderation_appeals")
             conn.execute("DELETE FROM moderation_decisions")
             conn.execute("DELETE FROM moderation_cases")
             conn.execute("DELETE FROM comments")
         return True, counts
 
-    def list_queue_cases(self, order: str = "priority") -> list[dict[str, Any]]:
+    def count_open_cases_by_page(self, page_ids: list[str]) -> dict[str, int]:
+        """Count moderation cases still awaiting a human decision for assigned Pages."""
+        if not page_ids:
+            return {}
+        placeholders = ",".join("?" for _ in page_ids)
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                f"""
+                SELECT c.page_id, COUNT(*) AS open_cases
+                FROM moderation_cases mc
+                JOIN comments c ON c.comment_id = mc.comment_id
+                WHERE mc.ui_status = 'needs-review'
+                  AND c.page_id IN ({placeholders})
+                GROUP BY c.page_id
+                """,
+                tuple(page_ids),
+            ).fetchall()
+        return {str(row["page_id"]): int(row["open_cases"]) for row in rows}
+
+    def list_queue_cases(self, order: str = "priority", page_ids: list[str] | None = None) -> list[dict[str, Any]]:
         order_by = {
             "priority": """
                 CASE WHEN mc.ui_status = 'needs-review' THEN 0 ELSE 1 END,
@@ -989,6 +1252,13 @@ class SafeSpaceStore:
         if order_by is None:
             raise ValueError(f"Thứ tự sắp xếp không hợp lệ: {order}")
 
+        page_clause = ""
+        params: tuple[Any, ...] = ()
+        if page_ids is not None:
+            if not page_ids:
+                return []
+            page_clause = f"WHERE c.page_id IN ({','.join('?' for _ in page_ids)})"
+            params = tuple(page_ids)
         with self._lock, self._connect() as conn:
             rows = conn.execute(
                 f"""
@@ -1004,6 +1274,8 @@ class SafeSpaceStore:
                     mc.decision_explanation,
                     mc.row_version,
                     mc.updated_at,
+                    c.page_id,
+                    c.author_user_id,
                     c.video_id,
                     c.source,
                     c.author,
@@ -1019,14 +1291,16 @@ class SafeSpaceStore:
                     c.llm_labels_json,
                     c.llm_reason,
                     c.llm_evidence_json,
+                    c.llm_policy_references_json,
                     c.llm_moderator_checks_json,
                     c.llm_cost_usd,
                     c.llm_error_code,
                     c.created_at
                 FROM moderation_cases mc
                 JOIN comments c ON c.comment_id = mc.comment_id
+                {page_clause}
                 ORDER BY {order_by}
-                """
+                """, params
             ).fetchall()
 
         items: list[dict[str, Any]] = []
@@ -1045,6 +1319,8 @@ class SafeSpaceStore:
                     "id": r["case_id"],
                     "case_id": r["case_id"],
                     "comment_id": r["comment_id"],
+                    "page_id": r["page_id"],
+                    "author_user_id": r["author_user_id"],
                     "video_id": r["video_id"],
                     "author": r["author"],
                     "initials": r["initials"],
@@ -1066,6 +1342,7 @@ class SafeSpaceStore:
                     "llm_labels": json.loads(r["llm_labels_json"]) if r["llm_labels_json"] else None,
                     "llm_reason": r["llm_reason"],
                     "llm_evidence": json.loads(r["llm_evidence_json"]) if r["llm_evidence_json"] else None,
+                    "llm_policy_references": json.loads(r["llm_policy_references_json"]) if r["llm_policy_references_json"] else None,
                     "llm_moderator_checks": json.loads(r["llm_moderator_checks_json"]) if r["llm_moderator_checks_json"] else None,
                     "llm_cost_usd": r["llm_cost_usd"],
                     "llm_error_code": r["llm_error_code"],
@@ -1077,18 +1354,35 @@ class SafeSpaceStore:
             )
         return items
 
-    def list_comments_feed(self, video_id: str | None = None, limit: int = 50) -> list[dict[str, Any]]:
+    def list_comments_feed(
+        self, video_id: str | None = None, limit: int = 50, page_id: str | None = None
+    ) -> list[dict[str, Any]]:
         with self._lock, self._connect() as conn:
-            if video_id:
+            if video_id and page_id:
                 rows = conn.execute(
                     """
                     SELECT * FROM comments
-                    WHERE video_id = ? AND content_status = 'PUBLISHED'
+                    WHERE video_id = ? AND page_id = ? AND content_status = 'PUBLISHED'
                         AND source != 'SafeSpace Dashboard'
                     ORDER BY created_at DESC
                     LIMIT ?
                     """,
-                    (video_id, limit),
+                    (video_id, page_id, limit),
+                ).fetchall()
+            elif video_id:
+                rows = conn.execute(
+                    """
+                    SELECT * FROM comments
+                    WHERE video_id = ? AND content_status = 'PUBLISHED' AND source != 'SafeSpace Dashboard'
+                    ORDER BY created_at DESC LIMIT ?
+                    """, (video_id, limit)
+                ).fetchall()
+            elif page_id:
+                rows = conn.execute(
+                    """
+                    SELECT * FROM comments WHERE page_id = ? AND content_status = 'PUBLISHED'
+                      AND source != 'SafeSpace Dashboard' ORDER BY created_at DESC LIMIT ?
+                    """, (page_id, limit)
                 ).fetchall()
             else:
                 rows = conn.execute(
@@ -1126,15 +1420,20 @@ class SafeSpaceStore:
             for r in rows
         ]
 
-    def list_dashboard_comments(self, limit: int = 10) -> list[dict[str, Any]]:
+    def list_dashboard_comments(self, limit: int = 10, page_ids: list[str] | None = None) -> list[dict[str, Any]]:
+        if page_ids is not None and not page_ids:
+            return []
+        page_clause = f"AND page_id IN ({','.join('?' for _ in page_ids)})" if page_ids is not None else ""
+        params = (*page_ids, max(1, min(int(limit), 50))) if page_ids is not None else (max(1, min(int(limit), 50)),)
         with self._lock, self._connect() as conn:
             rows = conn.execute(
-                """
+                f"""
                 SELECT * FROM comments
                 WHERE source = 'SafeSpace Dashboard'
+                {page_clause}
                 ORDER BY created_at DESC LIMIT ?
                 """,
-                (max(1, min(int(limit), 50)),),
+                params,
             ).fetchall()
         return [
             {
@@ -1159,6 +1458,56 @@ class SafeSpaceStore:
             }
             for r in rows
         ]
+
+    def page_id_for_case(self, case_id: str) -> str | None:
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                "SELECT c.page_id FROM moderation_cases mc JOIN comments c ON c.comment_id = mc.comment_id WHERE mc.case_id = ?",
+                (case_id,),
+            ).fetchone()
+        return str(row["page_id"]) if row else None
+
+    def author_user_id_for_case(self, case_id: str) -> str | None:
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                "SELECT c.author_user_id FROM moderation_cases mc JOIN comments c ON c.comment_id = mc.comment_id WHERE mc.case_id = ?",
+                (case_id,),
+            ).fetchone()
+        return str(row["author_user_id"]) if row and row["author_user_id"] else None
+
+    def hidden_count_for_author(self, page_id: str, user_id: str) -> int:
+        with self._lock, self._connect() as conn:
+            row = conn.execute("SELECT COUNT(*) AS total FROM comments c JOIN moderation_cases mc ON mc.comment_id = c.comment_id WHERE c.page_id = ? AND c.author_user_id = ? AND mc.decision IN ('Hidden', 'HIDE')", (page_id, user_id)).fetchone()
+        return int(row["total"])
+
+    def page_id_for_appeal(self, appeal_id: str) -> str | None:
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                "SELECT c.page_id FROM moderation_appeals a JOIN comments c ON c.comment_id = a.comment_id WHERE a.appeal_id = ?",
+                (appeal_id,),
+            ).fetchone()
+        return str(row["page_id"]) if row else None
+
+    def list_final_youtube_decisions(self, page_id: str) -> list[dict[str, Any]]:
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT mc.case_id, c.comment_id, c.video_id, c.author AS external_author, c.body,
+                       mc.decision, mc.reason, mc.decision_explanation, mc.updated_at AS decided_at,
+                       (SELECT d.created_at FROM moderation_decisions d WHERE d.case_id = mc.case_id
+                        ORDER BY d.created_at DESC LIMIT 1) AS audit_created_at
+                FROM moderation_cases mc JOIN comments c ON c.comment_id = mc.comment_id
+                WHERE c.page_id = ? AND c.source != 'SafeSpace Dashboard'
+                  AND mc.review_status = 'RESOLVED' AND mc.decision = 'Hidden'
+                ORDER BY mc.updated_at DESC, c.comment_id
+                """, (page_id,)
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def page_id_for_comment(self, comment_id: str) -> str | None:
+        with self._lock, self._connect() as conn:
+            row = conn.execute("SELECT page_id FROM comments WHERE comment_id = ?", (comment_id,)).fetchone()
+        return str(row["page_id"]) if row else None
 
     def decide_case(
         self,
