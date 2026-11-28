@@ -44,6 +44,47 @@ html[data-theme] .ops-workspace .sidebar :is(.icon-button, .profile-logout) { co
 html[data-theme] .ops-workspace .sidebar :is(.icon-button, .profile-logout):hover { background: var(--ss-sidebar-active); }
 html[data-theme] .ops-workspace .sidebar :is(.help-card p, .workspace-copy small) { color: var(--ss-sidebar-muted); }
 html[data-theme] .ops-workspace .sidebar .help-card button { color: var(--ss-sidebar-accent); }
+/* Author and Community Admin sidebars: pine in both themes, so their items use sidebar tokens only. */
+html[data-theme] .ops-workspace :is(.author-sidebar, .community-admin-sidebar) :is(.author-nav, .community-admin-nav button) {
+  color: var(--ss-sidebar-text);
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  transition: background var(--ss-dur-feedback) var(--ss-ease-out), border-color var(--ss-dur-feedback) var(--ss-ease-out);
+}
+html[data-theme] .ops-workspace :is(.author-sidebar, .community-admin-sidebar) :is(.author-nav, .community-admin-nav button):hover:not(.active) {
+  color: var(--ss-sidebar-text);
+  background: color-mix(in srgb, var(--ss-sidebar-text) 8%, transparent);
+}
+html[data-theme] .ops-workspace :is(.author-sidebar, .community-admin-sidebar) :is(.author-nav, .community-admin-nav button).active {
+  color: var(--ss-sidebar-text);
+  background: var(--ss-sidebar-active);
+  border-color: var(--ss-sidebar-line);
+}
+html[data-theme] .ops-workspace :is(.author-sidebar, .community-admin-sidebar) :is(.author-nav, .community-admin-nav button) svg { color: var(--ss-sidebar-muted); }
+html[data-theme] .ops-workspace :is(.author-sidebar, .community-admin-sidebar) :is(.author-nav, .community-admin-nav button).active svg { color: var(--ss-sidebar-accent); }
+/* Count badges. */
+html[data-theme] .ops-workspace .author-sidebar .author-nav > span:not(.author-page-nav-copy),
+html[data-theme] .ops-workspace .community-admin-sidebar .community-admin-nav button > small {
+  color: var(--ss-sidebar-text);
+  background: color-mix(in srgb, var(--ss-sidebar-text) 12%, transparent);
+  font-family: var(--ss-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+/* Page switcher: the name block is a span, so it must not pick up the badge styling. */
+html[data-theme] .ops-workspace .author-sidebar .author-page-nav > .author-page-nav-copy {
+  color: inherit;
+  background: transparent;
+}
+html[data-theme] .ops-workspace .author-sidebar .author-page-nav-copy small { color: var(--ss-sidebar-muted); }
+html[data-theme] .ops-workspace .author-sidebar :is(.author-navigation-group-label, .author-workspace-label) { color: var(--ss-sidebar-muted); }
+html[data-theme] .ops-workspace .author-sidebar .author-navigation { scrollbar-color: var(--ss-sidebar-line) transparent; }
+html[data-theme] .ops-workspace .author-sidebar .author-navigation::-webkit-scrollbar-track { background: transparent; }
+html[data-theme] .ops-workspace .author-sidebar .author-navigation::-webkit-scrollbar-thumb { background: var(--ss-sidebar-line); border-color: var(--ss-sidebar); }
+html[data-theme] .ops-workspace .author-sidebar .author-profile { border-color: var(--ss-sidebar-line); }
+html[data-theme] .ops-workspace .author-sidebar .author-profile small { color: var(--ss-sidebar-muted); }
+html[data-theme] .ops-workspace .author-sidebar .author-profile button { color: var(--ss-sidebar-text); border-color: var(--ss-sidebar-line); }
+html[data-theme] .ops-workspace .author-sidebar .author-profile button:hover { background: var(--ss-sidebar-active); }
 html[data-theme] .author-shell .author-topbar { background: var(--ops-canvas); }
 .ops-workspace :is(.community-admin-heading h1, .author-welcome h1, .page-heading h1) {
   letter-spacing: -.035em;
