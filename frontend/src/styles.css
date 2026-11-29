@@ -2835,6 +2835,25 @@ html[data-theme='dark'] .managed-page-member-header:hover .managed-page-visibili
 .moderator-shell .help-card p,
 .moderator-shell .profile-copy small { font-size: 11px; line-height: 1.55; }
 .moderator-shell .profile-row { border-color: var(--mod-border); }
+.moderator-shell .profile-logout {
+  display: grid;
+  width: 34px;
+  height: 34px;
+  flex: 0 0 34px;
+  place-items: center;
+  padding: 0;
+  color: var(--mod-muted);
+  background: transparent;
+  border: 1px solid var(--mod-border);
+  border-radius: 8px;
+  cursor: pointer;
+  transition: color .15s ease, background-color .15s ease, border-color .15s ease;
+}
+.moderator-shell .profile-logout:hover {
+  color: var(--mod-text);
+  background: var(--mod-surface-raised);
+  border-color: var(--mod-border-strong);
+}
 
 .moderator-shell .main-area { background: var(--mod-bg); }
 .moderator-shell .topbar {

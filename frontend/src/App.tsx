@@ -18,7 +18,7 @@ import {
   LayoutDashboard,
   MessageCircle,
   Moon,
-  MoreHorizontal,
+  LogOut,
   PanelLeftClose,
   Play,
   Search,
@@ -946,7 +946,7 @@ function ModeratorWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUser; 
           <div className="profile-row">
             <div className="profile-avatar">{userInitials(user.display_name)}</div>
             <div className="profile-copy"><strong>{user.display_name}</strong><small>Moderator</small></div>
-            <button className="profile-logout" type="button" onClick={onLogout} aria-label="Đăng xuất" title="Đăng xuất"><MoreHorizontal size={18} /></button>
+            <button className="profile-logout" type="button" onClick={onLogout} aria-label="Đăng xuất" title="Đăng xuất"><LogOut size={16} aria-hidden="true" /></button>
           </div>
         </div>
       </aside>
