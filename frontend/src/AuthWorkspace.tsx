@@ -1,8 +1,15 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { Check, Clock3, Globe, LockKeyhole, LogOut, MessageCircle, RefreshCw, Send, ShieldCheck, Sun, Moon } from 'lucide-react';
+import { Check, Clock3, Eye, EyeOff, Globe, LockKeyhole, LogOut, MessageCircle, RefreshCw, Send, ShieldCheck, Sun, Moon } from 'lucide-react';
 import { PagePosts } from './PagePosts';
 
-const BACKEND_URL = (import.meta.env.VITE_BACKEND_URL || `http://${window.location.hostname}:8000`).replace(/\/+$/, '');
+const configuredBackendUrl = (import.meta.env.VITE_BACKEND_URL ?? '').replace(/\/+$/, '');
+const clientHostname = typeof window === 'undefined' ? '' : window.location.hostname.toLowerCase();
+const clientIsRemote = !['127.0.0.1', 'localhost', '::1', '[::1]'].includes(clientHostname);
+const backendUrlPointsToLoopback = /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/i.test(configuredBackendUrl);
+
+// A loopback backend URL works only in the browser on the host running SafeSpace.
+// Remote LAN clients must use the same-origin Vite/Nginx proxy instead.
+export const BACKEND_URL = clientIsRemote && backendUrlPointsToLoopback ? '' : configuredBackendUrl;
 export const THEME_STORAGE_KEY = 'safespace-theme';
 
 export type AuthUser = {
@@ -80,6 +87,7 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
   const [displayName, setDisplayName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
@@ -111,18 +119,18 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
     <main className="auth-page">
       <section className="auth-card" aria-labelledby="auth-title">
         <div className="auth-brand"><span><ShieldCheck size={23} /></span><div><strong>safe<span>space</span></strong><small>TRUST & SAFETY</small></div></div>
-        <div className="auth-heading"><p className="auth-eyebrow">SAFE SPACE WORKSPACE</p><h1 id="auth-title">{isRegistering ? 'Tạo tài khoản Author' : 'Đăng nhập'}</h1><p>Dùng một tài khoản. SafeSpace sẽ mở đúng Page và quyền được phân công cho bạn.</p></div>
+        <div className="auth-heading"><p className="auth-eyebrow">SAFE SPACE WORKSPACE</p><h1 id="auth-title">{isRegistering ? 'Tạo tài khoản Author' : 'Đăng nhập'}</h1><p>{isRegistering ? 'Sau khi tạo tài khoản, bạn chọn Page muốn tham gia. Page khóa cần người quản lý duyệt.' : 'Dùng một tài khoản. SafeSpace sẽ mở đúng Page và quyền được phân công cho bạn.'}</p></div>
 
         <form className="auth-form" onSubmit={(event) => void submit(event)}>
           {isRegistering && <div className="auth-field"><label htmlFor="auth-name">Tên hiển thị</label><input id="auth-name" autoComplete="name" value={displayName} onChange={(event) => setDisplayName(event.target.value)} required maxLength={80} placeholder="Tên của bạn" /></div>}
           <div className="auth-field"><label htmlFor="auth-email">Email</label><input id="auth-email" type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} required maxLength={254} placeholder="ten@example.com" /></div>
-          <div className="auth-field"><label htmlFor="auth-password">Mật khẩu</label><input id="auth-password" type="password" autoComplete={isRegistering ? 'new-password' : 'current-password'} value={password} onChange={(event) => setPassword(event.target.value)} required minLength={isRegistering ? 10 : undefined} maxLength={256} placeholder={isRegistering ? 'Ít nhất 10 ký tự' : 'Nhập mật khẩu'} /></div>
+          <div className="auth-field"><label htmlFor="auth-password">Mật khẩu</label><div className="auth-password-wrap"><input id="auth-password" type={showPassword ? 'text' : 'password'} autoComplete={isRegistering ? 'new-password' : 'current-password'} value={password} onChange={(event) => setPassword(event.target.value)} required minLength={isRegistering ? 10 : undefined} maxLength={256} placeholder={isRegistering ? 'Ít nhất 10 ký tự' : 'Nhập mật khẩu'} /><button type="button" className="auth-password-toggle" aria-label={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'} aria-pressed={showPassword} onClick={() => setShowPassword((visible) => !visible)}>{showPassword ? <EyeOff size={17} /> : <Eye size={17} />}</button></div></div>
           {error && <p className="auth-error" role="alert">{error}</p>}
           <button type="submit" className="auth-submit" disabled={submitting}>{submitting ? 'Đang xử lý…' : isRegistering ? 'Tạo tài khoản Author' : 'Đăng nhập'}</button>
         </form>
 
         <div className="auth-switch-copy">{isRegistering ? 'Đã có tài khoản?' : 'Bạn là Author mới?'} <button type="button" onClick={() => { setIsRegistering((value) => !value); setError(''); }}>{isRegistering ? 'Đăng nhập' : 'Tạo tài khoản Author'}</button></div>
-        <p className="auth-security-note"><ShieldCheck size={14} /> Tài khoản Moderator và Community Admin do quản trị viên cấp.</p>
+        <p className="auth-security-note"><ShieldCheck size={14} /> Đăng ký tạo tài khoản Author; Moderator và Community Admin do quản trị viên cấp.</p>
       </section>
     </main>
   );
@@ -131,6 +139,8 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
 export function ForcedPasswordChange({ onChanged, onLogout }: { onChanged: (user: AuthUser) => void; onLogout: () => void }) {
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
+  const [showCurrentPassword, setShowCurrentPassword] = useState(false);
+  const [showNewPassword, setShowNewPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -147,7 +157,33 @@ export function ForcedPasswordChange({ onChanged, onLogout }: { onChanged: (user
     } catch { setError('Không kết nối được backend.'); }
     finally { setSubmitting(false); }
   }
-  return <main className="auth-page"><section className="auth-card"><div className="auth-brand"><span><ShieldCheck size={23} /></span><div><strong>safe<span>space</span></strong><small>TRUST & SAFETY</small></div></div><div className="auth-heading"><p className="auth-eyebrow">BẢO MẬT TÀI KHOẢN</p><h1>Đổi mật khẩu tạm</h1><p>Đặt mật khẩu riêng trước khi vào khu vực làm việc.</p></div><form className="auth-form" onSubmit={(event) => void submit(event)}><div className="auth-field"><label htmlFor="initial-password">Mật khẩu tạm</label><input id="initial-password" type="password" autoComplete="current-password" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} required /></div><div className="auth-field"><label htmlFor="new-password">Mật khẩu mới</label><input id="new-password" type="password" autoComplete="new-password" minLength={10} maxLength={256} value={newPassword} onChange={(event) => setNewPassword(event.target.value)} required placeholder="Ít nhất 10 ký tự" /></div>{error && <p className="auth-error" role="alert">{error}</p>}<button className="auth-submit" type="submit" disabled={submitting}>{submitting ? 'Đang lưu…' : 'Lưu mật khẩu mới'}</button></form><button type="button" className="auth-switch-copy" onClick={onLogout}>Đăng xuất</button></section></main>;
+  return (
+    <main className="auth-page">
+      <section className="auth-card">
+        <div className="auth-brand"><span><ShieldCheck size={23} /></span><div><strong>safe<span>space</span></strong><small>TRUST & SAFETY</small></div></div>
+        <div className="auth-heading"><p className="auth-eyebrow">BẢO MẬT TÀI KHOẢN</p><h1>Đổi mật khẩu tạm</h1><p>Đặt mật khẩu riêng trước khi vào khu vực làm việc.</p></div>
+        <form className="auth-form" onSubmit={(event) => void submit(event)}>
+          <div className="auth-field">
+            <label htmlFor="initial-password">Mật khẩu tạm</label>
+            <div className="auth-password-wrap">
+              <input id="initial-password" type={showCurrentPassword ? 'text' : 'password'} autoComplete="current-password" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} required />
+              <button type="button" className="auth-password-toggle" aria-label={showCurrentPassword ? 'Ẩn mật khẩu tạm' : 'Hiện mật khẩu tạm'} aria-pressed={showCurrentPassword} onClick={() => setShowCurrentPassword((visible) => !visible)}>{showCurrentPassword ? <EyeOff size={17} /> : <Eye size={17} />}</button>
+            </div>
+          </div>
+          <div className="auth-field">
+            <label htmlFor="new-password">Mật khẩu mới</label>
+            <div className="auth-password-wrap">
+              <input id="new-password" type={showNewPassword ? 'text' : 'password'} autoComplete="new-password" minLength={10} maxLength={256} value={newPassword} onChange={(event) => setNewPassword(event.target.value)} required placeholder="Ít nhất 10 ký tự" />
+              <button type="button" className="auth-password-toggle" aria-label={showNewPassword ? 'Ẩn mật khẩu mới' : 'Hiện mật khẩu mới'} aria-pressed={showNewPassword} onClick={() => setShowNewPassword((visible) => !visible)}>{showNewPassword ? <EyeOff size={17} /> : <Eye size={17} />}</button>
+            </div>
+          </div>
+          {error && <p className="auth-error" role="alert">{error}</p>}
+          <button className="auth-submit" type="submit" disabled={submitting}>{submitting ? 'Đang lưu…' : 'Lưu mật khẩu mới'}</button>
+        </form>
+        <button type="button" className="auth-switch-copy" onClick={onLogout}>Đăng xuất</button>
+      </section>
+    </main>
+  );
 }
 
 type AuthorWorkspaceProps = { user: AuthUser; onLogout: () => void; onSwitchRole: () => void };

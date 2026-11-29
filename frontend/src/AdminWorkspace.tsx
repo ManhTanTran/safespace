@@ -26,6 +26,14 @@ function accountRoleGroup(account: Account): AccountRoleGroup {
   return 'author';
 }
 
+function hasModeratorRole(account: Account): boolean {
+  return account.role === 'moderator' || account.memberships.some((membership) => membership.role === 'moderator' && membership.status === 'active');
+}
+
+function primaryPageCount(account: Account): number {
+  return account.memberships.filter((membership) => membership.role === 'moderator' && membership.status === 'active' && Boolean(membership.is_primary_moderator)).length;
+}
+
 export function AdminWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUser; onLogout: () => void; onSwitchRole: () => void }) {
   const [theme, setTheme] = useState<'dark' | 'light'>(() => window.localStorage.getItem(THEME_STORAGE_KEY) === 'light' ? 'light' : 'dark');
   const [pages, setPages] = useState<ManagedPage[]>([]);
@@ -47,6 +55,7 @@ export function AdminWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUse
   const [assignmentPageId, setAssignmentPageId] = useState('');
   const [memberSearch, setMemberSearch] = useState('');
   const [pageName, setPageName] = useState('');
+  const [newPagePrimaryModeratorId, setNewPagePrimaryModeratorId] = useState('');
   const [newPolicyText, setNewPolicyText] = useState('');
   const [platform, setPlatform] = useState('web');
   const [externalId, setExternalId] = useState('');
@@ -109,11 +118,11 @@ export function AdminWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUse
     try {
       const response = await apiFetch('/api/admin/pages', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: pageName, platform, external_id: externalId, access_mode: accessMode, policy_text: newPolicyText }),
+        body: JSON.stringify({ name: pageName, platform, external_id: externalId, access_mode: accessMode, policy_text: newPolicyText, primary_moderator_id: newPagePrimaryModeratorId || null }),
       });
       const payload = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(payload.message || 'Chưa tạo được Page.');
-      setPageName(''); setExternalId(''); setNewPolicyText(''); setAccessMode('open');
+      setPageName(''); setExternalId(''); setNewPolicyText(''); setAccessMode('open'); setNewPagePrimaryModeratorId('');
       setShowCreatePage(false);
       setNotice(`Đã tạo Page “${payload.page?.name ?? pageName}”.`);
       await refresh();
@@ -294,7 +303,7 @@ export function AdminWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUse
     const expanded = !allAccountGroupsExpanded;
     setAccountGroupOpen(Object.fromEntries(ACCOUNT_ROLE_GROUPS.map(({ role }) => [role, expanded])) as Record<AccountRoleGroup, boolean>);
   }
-  const assignableModerators = accounts.filter((account) => accountRoleGroup(account) === 'moderator');
+  const assignableModerators = accounts.filter(hasModeratorRole);
   const filteredPages = pages.filter((page) => {
     const query = pageSearch.trim().toLocaleLowerCase();
     const matchesQuery = !query || `${page.name} ${page.external_id} ${PLATFORM_LABELS[page.platform] ?? page.platform}`.toLocaleLowerCase().includes(query);
@@ -355,7 +364,7 @@ export function AdminWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUse
       <span className="managed-member-avatar">{userInitials(member.display_name)}</span>
       <span className="managed-member-identity"><strong>{member.display_name}</strong><small>{member.email}</small></span>
       <span className="managed-member-meta">
-        <span className={`managed-role managed-role-${member.role}`}>{ROLE_LABELS[member.role] ?? member.role}{member.is_primary_moderator ? <em>Chính</em> : null}</span>
+        <span className={`managed-role managed-role-${member.role}${member.role === 'moderator' && member.status === 'active' && Boolean(member.is_primary_moderator) ? ' is-primary-moderator' : ''}`}>{ROLE_LABELS[member.role] ?? member.role}</span>
         <span className={`membership-status status-${member.status}`}>{member.status === 'active' ? 'Đang hoạt động' : member.status === 'pending' ? 'Chờ duyệt' : 'Từ chối'}</span>
       </span>
       <span className="managed-member-actions">
@@ -453,6 +462,7 @@ export function AdminWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUse
                   <label>Nền tảng<select value={platform} onChange={(event) => setPlatform(event.target.value)}>{Object.entries(PLATFORM_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
                   <label>Video ID / URL YouTube{platform === 'youtube' ? ' · bắt buộc' : ' (nếu có)'}<input value={externalId} onChange={(event) => setExternalId(event.target.value)} maxLength={300} required={platform === 'youtube'} placeholder="Ví dụ: dQw4w9WgXcQ hoặc link video" /></label>
                   <label>Quyền truy cập<select value={accessMode} onChange={(event) => setAccessMode(event.target.value as 'open' | 'locked')}><option value="open">Mở · Author tự tham gia</option><option value="locked">Khóa · cần Admin duyệt</option></select></label>
+                  <label>Moderator chính<select value={newPagePrimaryModeratorId} onChange={(event) => setNewPagePrimaryModeratorId(event.target.value)}><option value="">Chưa chọn · có thể phân công sau</option>{assignableModerators.map((account) => <option key={account.user_id} value={account.user_id}>{account.display_name} · chính ở {primaryPageCount(account)} Page</option>)}</select><small>Chọn người chịu trách nhiệm chính; có thể để trống và phân công sau.</small></label>
                   <label className="create-page-policy">Quy tắc cộng đồng (không bắt buộc)<textarea value={newPolicyText} onChange={(event) => setNewPolicyText(event.target.value)} maxLength={10000} rows={2} placeholder="Ghi nội quy Page để moderator tham khảo…" /></label>
                   <button type="submit" disabled={creatingPage}><Plus size={15} />{creatingPage ? 'Đang tạo…' : 'Tạo Page'}</button>
                 </form>
@@ -478,7 +488,7 @@ export function AdminWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUse
                       const page = moderatorMembership ? pages.find((item) => item.page_id === moderatorMembership.page_id) : undefined;
                       const member = page?.members.find((item) => item.user_id === account.user_id && item.role === 'moderator');
                       return <article className="admin-account-row" key={account.user_id}>
-                        <span className="admin-account-identity"><strong>{account.display_name}</strong><small>{account.email}</small></span>
+                        <span className="admin-account-identity"><strong>{account.display_name}</strong><small>{account.email}</small>{hasModeratorRole(account) && <small className="admin-primary-page-count">Moderator chính tại {primaryPageCount(account)} Page</small>}</span>
                         <span className={`admin-account-state state-${account.account_status}`}>{account.account_status === 'active' ? 'Đang hoạt động' : account.account_status === 'pending' ? 'Chờ duyệt' : 'Chưa có quyền Page'}</span>
                         <span className="admin-account-action">
                           {group.role === 'community_admin' && <button className="admin-account-assign-button" type="button" aria-expanded={showAssignModerator} aria-controls="moderator-assignment-panel" onClick={() => setShowAssignModerator((open) => !open)} disabled={pages.length === 0}>{showAssignModerator ? <ChevronUp size={14} aria-hidden="true" /> : <Users size={14} aria-hidden="true" />}<span>{showAssignModerator ? 'Đóng form' : 'Phân công Moderator'}</span></button>}
@@ -494,7 +504,7 @@ export function AdminWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUse
                 <div className="community-admin-panel-heading"><div><h2>Phân công Moderator</h2><p>Chọn Page và tài khoản Moderator.</p></div><button type="button" className="admin-account-assign-close" onClick={() => setShowAssignModerator(false)}><ChevronUp size={14} aria-hidden="true" />Thu gọn</button></div>
                 <form className="moderator-assignment-form" onSubmit={(event) => void submitModeratorAssignment(event)}>
                   <label className="managed-form-field">Page<select required value={assignmentPageId} onChange={(event) => setAssignmentPageId(event.target.value)}><option value="">Chọn Page…</option>{pages.map((page) => <option key={page.page_id} value={page.page_id}>{page.name}</option>)}</select></label>
-                  <label className="managed-form-field">Tài khoản Moderator<select required value={selectedAccount} onChange={(event) => setSelectedAccount(event.target.value)}><option value="">{assignableModerators.length > 0 ? 'Chọn tài khoản Moderator…' : 'Chưa có tài khoản phù hợp'}</option>{assignableModerators.map((account) => <option key={account.user_id} value={account.user_id}>{account.display_name} · {account.email}</option>)}</select></label>
+                  <label className="managed-form-field">Tài khoản Moderator<select required value={selectedAccount} onChange={(event) => setSelectedAccount(event.target.value)}><option value="">{assignableModerators.length > 0 ? 'Chọn tài khoản Moderator…' : 'Chưa có tài khoản phù hợp'}</option>{assignableModerators.map((account) => <option key={account.user_id} value={account.user_id}>{account.display_name} · chính ở {primaryPageCount(account)} Page</option>)}</select></label>
                   <label className="primary-toggle"><input type="checkbox" checked={Boolean(assignPrimaryByPage[assignmentPageId])} onChange={(event) => setAssignPrimaryByPage((current) => ({ ...current, [assignmentPageId]: event.target.checked }))} disabled={!assignmentPageId} /> Moderator chính</label>
                   <button type="submit" disabled={!assignmentPageId || assignableModerators.length === 0}><Users size={14} aria-hidden="true" /> Phân công</button>
                 </form>

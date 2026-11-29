@@ -37,7 +37,7 @@ import {
   X,
 } from 'lucide-react';
 import type { ReactNode } from 'react';
-import { apiFetch, AuthScreen, AuthorWorkspace, ForcedPasswordChange, THEME_STORAGE_KEY, userInitials, type AuthUser } from './AuthWorkspace';
+import { apiFetch, AuthScreen, AuthorWorkspace, BACKEND_URL, ForcedPasswordChange, THEME_STORAGE_KEY, userInitials, type AuthUser } from './AuthWorkspace';
 import { AdminWorkspace } from './AdminWorkspace';
 import { PipelineDemoPage } from './PipelineDemo';
 import { llmErrorMessage, type PipelineComment } from './PipelineLive';
@@ -280,7 +280,6 @@ function decisionExplanationSuggestions(
   return ['Tôi chọn ẩn bình luận này sau khi xem xét nội dung và ngữ cảnh của cuộc trò chuyện.'];
 }
 
-const BACKEND_URL = (import.meta.env.VITE_BACKEND_URL || `http://${window.location.hostname}:8000`).replace(/\/+$/, '');
 const SAMPLE_CASES_HIDDEN_KEY = 'safespace-sample-cases-hidden';
 
 const seedCases: ReviewCase[] = [
