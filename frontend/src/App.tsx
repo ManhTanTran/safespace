@@ -6,6 +6,7 @@ import {
   BrainCircuit,
   Check,
   CheckCheck,
+  ChevronDown,
   CircleAlert,
   Clock3,
   Code2,
@@ -441,6 +442,7 @@ function ModeratorWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUser; 
   const [decisionAction, setDecisionAction] = useState<Decision | null>(null);
   const [decisionExplanation, setDecisionExplanation] = useState('');
   const [banReason, setBanReason] = useState('');
+  const [banFormOpen, setBanFormOpen] = useState(false);
   const [banningAuthor, setBanningAuthor] = useState(false);
   const [notice, setNotice] = useState('');
   const [videoId, setVideoId] = useState('M7lc1UVf-VE');
@@ -672,7 +674,10 @@ function ModeratorWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUser; 
     });
   }, [cases, filter, query]);
   const selectedCase = visibleCases.find((item) => item.id === selectedId) ?? visibleCases[0];
-  useEffect(() => { setBanReason(''); }, [selectedCase?.id]);
+  useEffect(() => {
+    setBanReason('');
+    setBanFormOpen(false);
+  }, [selectedCase?.id, activePageId]);
   async function banSelectedAuthor() {
     if (!selectedCase?.author_user_id || !banReason.trim() || banningAuthor) return;
     if (!window.confirm(`Chặn ${selectedCase.author} khỏi Page này?`)) return;
@@ -681,7 +686,10 @@ function ModeratorWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUser; 
       const response = await apiFetch(`/api/moderation/cases/${encodeURIComponent(selectedCase.id)}/ban-author`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reason: banReason.trim() }) });
       const payload = await response.json();
       setNotice(response.ok ? 'Đã chặn Author khỏi Page.' : payload.message || 'Chưa thể chặn Author.');
-      if (response.ok) setBanReason('');
+      if (response.ok) {
+        setBanReason('');
+        setBanFormOpen(false);
+      }
     } catch { setNotice('Không kết nối được backend.'); }
     finally { setBanningAuthor(false); }
   }
@@ -1140,7 +1148,23 @@ function ModeratorWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUser; 
                 {selectedCase ? <section className="detail-panel panel" aria-label={`Chi tiết bình luận ${selectedCase.id}`}>
                   <div className="detail-topline"><span className="case-id-large">{selectedCase.id}</span><div className="detail-tools"><span className="review-state"><span />{selectedCase.status === 'decided' ? 'Đã ghi quyết định' : 'Đang chờ duyệt'}</span></div></div>
                   <div className="detail-author"><div className={`author-avatar avatar-${selectedCase.initials.charCodeAt(0) % 4}`}>{selectedCase.initials}</div><div><strong>{selectedCase.author}</strong><span>Người gửi bình luận <i /> {selectedCase.time}</span></div></div>
-                  {selectedCase.author_user_id && selectedCase.author_user_id !== user.user_id && <div className="moderator-ban-control"><span>Đã ẩn {selectedCase.author_hidden_count ?? 0} bình luận của người này trên Page.</span><label htmlFor="ban-reason">Lý do chặn Author</label><textarea id="ban-reason" value={banReason} onChange={(event) => setBanReason(event.target.value)} maxLength={2000} rows={2} placeholder="Nêu lý do chặn khỏi Page…" /><button type="button" className="button-danger" disabled={!banReason.trim() || banningAuthor} onClick={() => void banSelectedAuthor()}>{banningAuthor ? 'Đang xử lý…' : 'Chặn Author khỏi Page'}</button></div>}
+                  {selectedCase.author_user_id && selectedCase.author_user_id !== user.user_id && <div className="moderator-ban-control">
+                    <button
+                      type="button"
+                      className="moderator-ban-summary"
+                      aria-expanded={banFormOpen}
+                      aria-controls="moderator-ban-form"
+                      onClick={() => setBanFormOpen((open) => !open)}
+                    >
+                      <span>Đã ẩn {selectedCase.author_hidden_count ?? 0} bình luận của người này trên Page này.</span>
+                      <ChevronDown size={17} aria-hidden="true" />
+                    </button>
+                    <div id="moderator-ban-form" className="moderator-ban-form" hidden={!banFormOpen}>
+                      <label htmlFor="ban-reason">Lý do chặn Author</label>
+                      <textarea id="ban-reason" value={banReason} onChange={(event) => setBanReason(event.target.value)} maxLength={2000} rows={2} placeholder="Nêu lý do chặn khỏi Page…" />
+                      <button type="button" className="button-danger" disabled={!banReason.trim() || banningAuthor} onClick={() => void banSelectedAuthor()}>{banningAuthor ? 'Đang xử lý…' : 'Chặn Author khỏi Page'}</button>
+                    </div>
+                  </div>}
                   <div className="source-card"><div className="source-icon"><Play size={13} fill="currentColor" /></div><div><small>{selectedCase.source === 'SafeSpace Dashboard' ? 'NGUỒN BÌNH LUẬN' : 'BÌNH LUẬN TRÊN'}</small><strong>{selectedCase.source}</strong></div>{selectedCase.video_id && /^[a-zA-Z0-9_-]{11}$/.test(selectedCase.video_id) && <button aria-label="Mở video nguồn" onClick={() => { setVideoId(selectedCase.video_id!); setPage('embed'); }}><ExternalLink size={14} /></button>}</div>
 
                   <section className="content-section"><div className="section-heading"><div><h3>Nội dung bình luận</h3><span>Ngôn ngữ gốc: tiếng Anh</span></div></div><blockquote>{selectedCase.body}</blockquote></section>
