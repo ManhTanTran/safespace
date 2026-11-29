@@ -138,6 +138,104 @@ html[data-theme] .author-shell .author-topbar { background: var(--ops-canvas); }
 .moderator-ban-control[hidden] { display: none; }
 .moderator-ban-control textarea { width: 100%; padding: 8px; border: 1px solid var(--ops-line); border-radius: var(--ss-radius-control); color: var(--ops-ink); background: var(--ops-panel); font: inherit; }
 .moderator-ban-control button { justify-self: start; }
+.moderator-ban-control :is(label, textarea, button) { font-family: var(--workspace-font-body); }
+.moderator-shell .author-moderation-layout { display: grid; grid-template-columns: minmax(300px, .82fr) minmax(0, 1.18fr); align-items: start; gap: 16px; }
+.moderator-shell .author-directory-panel { display: flex; min-width: 0; min-height: 650px; flex-direction: column; overflow: hidden; }
+.moderator-shell .author-directory-heading { padding-bottom: 13px; }
+.moderator-shell .author-directory-controls { display: grid; gap: 10px; padding: 0 16px 12px; }
+.moderator-shell .author-directory-controls .search-box { width: 100%; }
+.moderator-shell .author-directory-filters { display: flex; flex-wrap: wrap; gap: 14px; border-bottom: 1px solid var(--mod-border); }
+.moderator-shell .author-directory-filters button { position: relative; display: inline-flex; min-height: 40px; align-items: center; gap: 6px; padding: 6px 1px 8px; color: var(--mod-muted); background: transparent; border: 0; font: inherit; font-size: 11px; cursor: pointer; }
+.moderator-shell .author-directory-filters button::after { position: absolute; right: 0; bottom: -1px; left: 0; height: 2px; background: transparent; content: ''; }
+.moderator-shell .author-directory-filters button.selected { color: var(--ss-brand-text); font-weight: 700; }
+.moderator-shell .author-directory-filters button.selected::after { background: var(--ss-brand); }
+.moderator-shell .author-directory-filters button > span { min-width: 20px; padding: 2px 5px; color: var(--mod-muted); background: var(--mod-surface-inset); border-radius: 999px; font-size: 10px; font-variant-numeric: tabular-nums; text-align: center; }
+.moderator-shell .author-directory-list { display: grid; max-height: min(56vh, 520px); flex: 1; align-content: start; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.moderator-shell .author-directory-row { display: grid; width: 100%; min-width: 0; grid-template-columns: 36px minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 12px 16px; color: var(--mod-text); background: transparent; border: 0; border-top: 1px solid var(--mod-border); text-align: left; cursor: pointer; transition: background-color 140ms ease; }
+.moderator-shell .author-directory-row:hover { background: var(--mod-surface-raised); }
+.moderator-shell .author-directory-row.is-selected { background: var(--mod-accent-soft); box-shadow: inset 2px 0 var(--ss-brand); }
+.moderator-shell .author-directory-avatar, .moderator-shell .author-profile-avatar { display: grid; width: 36px; height: 36px; flex: 0 0 36px; place-items: center; color: var(--ss-brand-text); background: var(--ss-brand-soft); border: 1px solid var(--ss-brand-line); border-radius: 50%; font-size: 11px; font-weight: 750; }
+.moderator-shell .author-directory-main { display: grid; min-width: 0; gap: 4px; }
+.moderator-shell .author-directory-name { display: flex; min-width: 0; align-items: center; gap: 7px; overflow: hidden; font-size: 12px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
+.moderator-shell .author-directory-name small { flex: none; padding: 2px 5px; color: var(--mod-muted); background: var(--mod-surface-inset); border-radius: 99px; font-size: 9px; font-weight: 600; }
+.moderator-shell .author-directory-meta { display: flex; align-items: center; gap: 6px; color: var(--mod-muted); font-size: 10px; }
+.moderator-shell .author-directory-meta i { width: 3px; height: 3px; flex: none; background: currentColor; border-radius: 50%; }
+.moderator-shell .author-directory-status, .moderator-shell .author-profile-badge { display: inline-flex; min-height: 25px; align-items: center; justify-content: center; gap: 5px; padding: 3px 8px; color: var(--mod-muted); background: var(--mod-surface-inset); border: 1px solid var(--mod-border); border-radius: 999px; font-size: 10px; font-weight: 650; white-space: nowrap; }
+.moderator-shell .author-directory-status.is-attention, .moderator-shell .author-profile-badge.is-attention { color: var(--red); background: color-mix(in srgb, var(--red) 9%, var(--mod-surface)); border-color: color-mix(in srgb, var(--red) 36%, var(--mod-border)); }
+.moderator-shell .author-directory-status.is-blocked, .moderator-shell .author-profile-badge.is-blocked { color: var(--mod-muted); }
+.moderator-shell .author-directory-empty, .moderator-shell .author-profile-empty { display: grid; min-height: 210px; align-content: center; justify-items: center; gap: 8px; padding: 24px; color: var(--mod-muted); text-align: center; }
+.moderator-shell .author-directory-empty svg, .moderator-shell .author-profile-empty svg { color: var(--ss-brand); }
+.moderator-shell .author-directory-empty strong, .moderator-shell .author-profile-empty strong { color: var(--mod-text); font-size: 13px; }
+.moderator-shell .author-directory-empty span, .moderator-shell .author-profile-empty span { max-width: 330px; font-size: 11px; line-height: 1.5; }
+.moderator-shell .author-directory-message { margin: 0 16px 10px; padding: 9px 10px; border: 1px solid var(--mod-border); border-radius: var(--ss-radius-control); font-size: 11px; }
+.moderator-shell .author-directory-message.is-error, .moderator-shell .author-history-empty.is-error { color: var(--red); }
+.moderator-shell .author-directory-footer { display: flex; min-height: 39px; align-items: center; justify-content: space-between; gap: 8px; padding: 0 16px; color: var(--mod-muted); border-top: 1px solid var(--mod-border); font-size: 10px; }
+.moderator-shell .author-profile-panel { min-width: 0; min-height: 650px; padding: 18px; }
+.moderator-shell .author-profile-header { display: flex; min-width: 0; align-items: center; gap: 12px; padding-bottom: 16px; border-bottom: 1px solid var(--mod-border); }
+.moderator-shell .author-profile-avatar { width: 44px; height: 44px; flex-basis: 44px; font-size: 13px; }
+.moderator-shell .author-profile-title-copy { display: grid; min-width: 0; flex: 1; gap: 4px; }
+.moderator-shell .author-profile-title-copy h2 { overflow-wrap: anywhere; margin: 0; color: var(--mod-text); font-size: 16px; }
+.moderator-shell .author-profile-title-copy > span { color: var(--mod-muted); font-size: 11px; }
+.moderator-shell .author-profile-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; padding: 14px 0; border-bottom: 1px solid var(--mod-border); }
+.moderator-shell .author-profile-stats > div { display: grid; min-width: 0; align-content: start; gap: 8px; padding: 10px; background: var(--mod-surface-inset); border: 1px solid var(--mod-border); border-radius: var(--ss-radius-control); }
+.moderator-shell .author-profile-stats > div > span { display: flex; align-items: center; gap: 6px; color: var(--mod-muted); font-size: 10px; }
+.moderator-shell .author-profile-stats > div > span svg { color: var(--ss-brand); }
+.moderator-shell .author-profile-stats strong { color: var(--mod-text); font-size: 17px; font-variant-numeric: tabular-nums; }
+.moderator-shell .author-profile-stats .has-attention strong, .moderator-shell .author-profile-stats .has-attention > span svg { color: var(--red); }
+.moderator-shell .author-profile-stats strong.author-last-active { font-size: 10px; font-weight: 600; line-height: 1.45; }
+.moderator-shell .author-ban-record { display: flex; align-items: flex-start; gap: 9px; margin-top: 13px; padding: 11px; color: var(--mod-muted); background: var(--mod-surface-inset); border: 1px solid var(--mod-border); border-radius: var(--ss-radius-control); }
+.moderator-shell .author-ban-record > svg { flex: none; margin-top: 1px; }
+.moderator-shell .author-ban-record > div { display: grid; gap: 4px; }
+.moderator-shell .author-ban-record strong { color: var(--mod-text); font-size: 11px; }
+.moderator-shell .author-ban-record span { font-size: 10px; line-height: 1.45; overflow-wrap: anywhere; }
+.moderator-shell .author-hidden-history { margin-top: 15px; }
+.moderator-shell .author-hidden-history-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 9px; }
+.moderator-shell .author-hidden-history-heading h3 { margin: 0; color: var(--mod-text); font-size: 13px; }
+.moderator-shell .author-hidden-history-heading p { margin: 4px 0 0; color: var(--mod-muted); font-size: 10px; }
+.moderator-shell .author-hidden-history-heading > span { color: var(--mod-muted); font: 700 12px/1 var(--ss-font-mono); }
+.moderator-shell .author-hidden-history-list { display: grid; gap: 8px; }
+.moderator-shell .author-hidden-comment { min-width: 0; padding: 10px 11px; background: var(--mod-surface-inset); border: 1px solid var(--mod-border); border-radius: var(--ss-radius-control); }
+.moderator-shell .author-hidden-comment > div { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
+.moderator-shell .author-hidden-comment-mark { display: inline-flex; align-items: center; gap: 5px; color: var(--red); font-size: 10px; font-weight: 700; }
+.moderator-shell .author-hidden-comment time { color: var(--mod-muted); font-size: 10px; }
+.moderator-shell .author-hidden-comment p { margin: 8px 0 0; color: var(--mod-text); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; white-space: pre-wrap; }
+.moderator-shell .author-hidden-comment > small { display: block; margin-top: 7px; color: var(--mod-muted); font-size: 10px; line-height: 1.45; overflow-wrap: anywhere; }
+.moderator-shell .author-history-empty { display: flex; min-height: 64px; align-items: center; gap: 7px; padding: 10px; color: var(--mod-muted); background: var(--mod-surface-inset); border: 1px solid var(--mod-border); border-radius: var(--ss-radius-control); font-size: 11px; }
+.moderator-shell .author-history-empty svg { flex: none; color: var(--ss-brand); }
+.moderator-shell .author-block-section { margin-top: 15px; padding-top: 13px; border-top: 1px solid var(--mod-border); }
+.moderator-shell .author-open-ban { min-height: 40px; }
+.moderator-shell .author-block-form { display: grid; gap: 8px; }
+.moderator-shell .author-block-form label { display: flex; justify-content: space-between; gap: 10px; color: var(--mod-text); font-size: 12px; font-weight: 700; }
+.moderator-shell .author-block-form label span { color: var(--mod-muted); font-size: 10px; font-weight: 500; }
+.moderator-shell .author-block-form textarea { width: 100%; min-height: 82px; resize: vertical; padding: 10px; color: var(--mod-text); background: var(--mod-surface-inset); border: 1px solid var(--mod-border-strong); border-radius: var(--ss-radius-control); font: inherit; font-size: 12px; line-height: 1.5; }
+.moderator-shell .author-block-form textarea:focus-visible { outline: 2px solid var(--ss-brand); outline-offset: 2px; }
+.moderator-shell .author-block-form > small, .moderator-shell .author-self-note { color: var(--mod-muted); font-size: 10px; line-height: 1.5; }
+.moderator-shell .author-ban-error { display: flex; align-items: flex-start; gap: 6px; margin: 0; color: var(--red); font-size: 11px; line-height: 1.45; }
+.moderator-shell .author-ban-error svg { flex: none; margin-top: 1px; }
+.moderator-shell .author-block-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.moderator-shell .author-block-actions button { min-height: 40px; }
+.moderator-shell .author-self-note { margin: 14px 0 0; }
+.moderator-shell .author-refresh-spinning { animation: author-refresh-spin .8s linear infinite; }
+@keyframes author-refresh-spin { to { transform: rotate(360deg); } }
+.moderator-shell .author-directory-page-empty { min-height: 280px; background: var(--mod-surface); border: 1px solid var(--mod-border); border-radius: var(--ss-radius-panel); }
+@media (max-width: 1080px) {
+  .moderator-shell .author-moderation-layout { grid-template-columns: minmax(0, 1fr); }
+  .moderator-shell .author-directory-panel { min-height: 0; }
+  .moderator-shell .author-directory-list { max-height: 430px; }
+  .moderator-shell .author-profile-panel { min-height: 0; }
+}
+@media (max-width: 640px) {
+  .moderator-shell .author-directory-list { max-height: min(45vh, 360px); }
+  .moderator-shell .author-directory-row { grid-template-columns: 34px minmax(0, 1fr); padding-inline: 12px; }
+  .moderator-shell .author-directory-avatar { width: 34px; height: 34px; }
+  .moderator-shell .author-directory-status { grid-column: 2; justify-self: start; margin-top: -3px; }
+  .moderator-shell .author-profile-panel { padding: 13px; }
+  .moderator-shell .author-profile-header { flex-wrap: wrap; }
+  .moderator-shell .author-profile-badge { margin-left: auto; }
+  .moderator-shell .author-profile-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .moderator-shell .author-profile-stats > div:last-child { grid-column: 1 / -1; }
+  .moderator-shell .author-directory-footer { align-items: flex-start; flex-direction: column; justify-content: center; padding-block: 8px; }
+}
 html[data-theme] .ops-workspace .page-management-item.expanded .page-management-row { background: var(--ops-selected); }
 .ops-author-columns { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; gap: 14px; }
 .ops-author-column { display: grid; min-width: 0; gap: 12px; }
@@ -185,3 +283,17 @@ html[data-theme] .ops-workspace.ops-workspace :is(.community-admin-sidebar, .aut
 html[data-theme] .ops-workspace.ops-workspace .sidebar .help-card .help-icon { color: var(--side-text); background: var(--side-chip); border-color: var(--side-line); }
 html[data-theme] .ops-workspace.ops-workspace .sidebar .help-card button { color: var(--side-accent); background: transparent; }
 html[data-theme] .ops-workspace.ops-workspace .author-sidebar .author-page-nav > .author-page-nav-copy { color: inherit; background: transparent; }
+
+/* Keep the collapsed Moderator rail on a single, centered icon grid. */
+.moderator-shell.sidebar-collapsed .sidebar { width: 74px; padding: 16px 9px 12px; }
+.moderator-shell.sidebar-collapsed .main-area { margin-left: 74px; }
+.moderator-shell.sidebar-collapsed .brand-lockup { width: 100%; flex-direction: column; align-items: center; justify-content: flex-start; gap: 8px; padding: 0 0 16px; }
+.moderator-shell.sidebar-collapsed .brand-mark { width: 34px; height: 34px; flex: 0 0 34px; }
+.moderator-shell.sidebar-collapsed .collapse-button { position: static; inset: auto; width: 34px; height: 34px; flex: 0 0 34px; margin: 0; }
+.moderator-shell.sidebar-collapsed .workspace-switcher { width: 100%; min-height: 46px; justify-content: center; gap: 0; margin: 0 0 16px; padding: 6px; }
+.moderator-shell.sidebar-collapsed .primary-nav { width: 100%; gap: 8px; }
+.moderator-shell.sidebar-collapsed .nav-item { width: 100%; min-height: 44px; justify-content: center; gap: 0; padding: 0; }
+.moderator-shell.sidebar-collapsed .nav-item svg { display: block; flex: 0 0 auto; }
+.moderator-shell.sidebar-collapsed .sidebar-bottom { width: 100%; }
+.moderator-shell.sidebar-collapsed .profile-row { width: 100%; flex-direction: column; justify-content: center; gap: 8px; margin-top: auto; padding: 10px 0 0; }
+.moderator-shell.sidebar-collapsed .workspace-account-logout { width: 34px; height: 34px; flex: 0 0 34px; justify-content: center; padding: 0; }

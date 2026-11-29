@@ -1477,8 +1477,71 @@ class SafeSpaceStore:
 
     def hidden_count_for_author(self, page_id: str, user_id: str) -> int:
         with self._lock, self._connect() as conn:
-            row = conn.execute("SELECT COUNT(*) AS total FROM comments c JOIN moderation_cases mc ON mc.comment_id = c.comment_id WHERE c.page_id = ? AND c.author_user_id = ? AND mc.decision IN ('Hidden', 'HIDE')", (page_id, user_id)).fetchone()
+            row = conn.execute(
+                """
+                SELECT COUNT(DISTINCT c.comment_id) AS total
+                FROM comments c LEFT JOIN moderation_cases mc ON mc.comment_id = c.comment_id
+                WHERE c.page_id = ? AND c.author_user_id = ?
+                  AND (c.content_status = 'HIDDEN' OR mc.decision IN ('Hidden', 'HIDE'))
+                """,
+                (page_id, user_id),
+            ).fetchone()
         return int(row["total"])
+
+    def comment_count_for_author(self, page_id: str, user_id: str) -> int:
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                "SELECT COUNT(*) AS total FROM comments WHERE page_id = ? AND author_user_id = ?",
+                (page_id, user_id),
+            ).fetchone()
+        return int(row["total"])
+
+    def list_page_authors(self, page_id: str) -> list[dict[str, Any]]:
+        """List SafeSpace Authors who have commented on one Page, with Page-scoped moderation counts."""
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT
+                    c.author_user_id AS user_id,
+                    COALESCE(u.display_name, MAX(c.author), 'Author') AS display_name,
+                    COUNT(DISTINCT c.comment_id) AS comment_count,
+                    COUNT(DISTINCT CASE
+                        WHEN c.content_status = 'HIDDEN' OR mc.decision IN ('Hidden', 'HIDE')
+                        THEN c.comment_id
+                    END) AS hidden_comment_count,
+                    MAX(c.created_at) AS last_comment_at,
+                    b.reason AS ban_reason,
+                    b.created_at AS banned_at
+                FROM comments c
+                LEFT JOIN auth_users u ON u.user_id = c.author_user_id
+                LEFT JOIN moderation_cases mc ON mc.comment_id = c.comment_id
+                LEFT JOIN page_bans b ON b.page_id = c.page_id AND b.user_id = c.author_user_id
+                WHERE c.page_id = ? AND c.author_user_id IS NOT NULL
+                GROUP BY c.author_user_id
+                ORDER BY hidden_comment_count DESC, comment_count DESC, last_comment_at DESC
+                """,
+                (page_id,),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def list_hidden_comments_for_author(self, page_id: str, user_id: str, limit: int = 8) -> list[dict[str, Any]]:
+        """Return recent hidden comments and recorded moderation reasons for one Author on one Page."""
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT c.comment_id, c.body, c.created_at, c.published_time,
+                    mc.reason AS moderation_reason,
+                    mc.decision_explanation AS decision_explanation
+                FROM comments c
+                LEFT JOIN moderation_cases mc ON mc.comment_id = c.comment_id
+                WHERE c.page_id = ? AND c.author_user_id = ?
+                  AND (c.content_status = 'HIDDEN' OR mc.decision IN ('Hidden', 'HIDE'))
+                ORDER BY c.created_at DESC
+                LIMIT ?
+                """,
+                (page_id, user_id, max(1, min(int(limit), 25))),
+            ).fetchall()
+        return [dict(row) for row in rows]
 
     def page_id_for_appeal(self, appeal_id: str) -> str | None:
         with self._lock, self._connect() as conn:

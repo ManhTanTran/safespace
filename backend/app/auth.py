@@ -171,7 +171,10 @@ class AuthStore:
             dict(item)
             for item in conn.execute(
                 """
-                SELECT m.page_id, p.name AS page_name, p.platform, p.external_id, m.role, m.status,
+                SELECT m.page_id, p.name AS page_name, p.platform, p.external_id, m.role,
+                       CASE WHEN m.role = 'author' AND EXISTS (
+                           SELECT 1 FROM page_bans b WHERE b.page_id = m.page_id AND b.user_id = m.user_id
+                       ) THEN 'rejected' ELSE m.status END AS status,
                        m.is_primary_moderator
                 FROM page_memberships m JOIN pages p ON p.page_id = m.page_id
                 WHERE m.user_id = ? ORDER BY p.name, m.role
@@ -196,22 +199,31 @@ class AuthStore:
         if role not in PAGE_ROLES:
             return False
         with self._connect() as conn:
-            if page_id:
-                row = conn.execute(
-                    "SELECT 1 FROM page_memberships WHERE user_id = ? AND page_id = ? AND role = ? AND status = 'active'",
-                    (user_id, page_id, role),
-                ).fetchone()
-            else:
-                row = conn.execute(
-                    "SELECT 1 FROM page_memberships WHERE user_id = ? AND role = ? AND status = 'active' LIMIT 1",
-                    (user_id, role),
-                ).fetchone()
+            row = conn.execute(
+                """
+                SELECT 1 FROM page_memberships m
+                WHERE m.user_id = ? AND m.role = ? AND m.status = 'active'
+                  AND (? IS NULL OR m.page_id = ?)
+                  AND (m.role != 'author' OR NOT EXISTS (
+                      SELECT 1 FROM page_bans b WHERE b.page_id = m.page_id AND b.user_id = m.user_id
+                  ))
+                LIMIT 1
+                """,
+                (user_id, role, page_id, page_id),
+            ).fetchone()
         return row is not None
 
     def page_ids_for_role(self, user_id: str, role: str) -> list[str]:
         with self._connect() as conn:
             rows = conn.execute(
-                "SELECT page_id FROM page_memberships WHERE user_id = ? AND role = ? AND status = 'active' ORDER BY is_primary_moderator DESC, created_at",
+                """
+                SELECT m.page_id FROM page_memberships m
+                WHERE m.user_id = ? AND m.role = ? AND m.status = 'active'
+                  AND (m.role != 'author' OR NOT EXISTS (
+                      SELECT 1 FROM page_bans b WHERE b.page_id = m.page_id AND b.user_id = m.user_id
+                  ))
+                ORDER BY m.is_primary_moderator DESC, m.created_at
+                """,
                 (user_id, role),
             ).fetchall()
         return [str(row["page_id"]) for row in rows]
@@ -235,8 +247,14 @@ class AuthStore:
             rows = conn.execute(
                 """
                 SELECT p.page_id, p.name, p.platform, p.external_id, p.access_mode, p.created_at,
-                       GROUP_CONCAT(CASE WHEN m.status = 'active' THEN m.role END, ',') AS roles,
-                       MAX(CASE WHEN m.status = 'active' THEN 1 ELSE 0 END) AS is_member,
+                       GROUP_CONCAT(CASE WHEN m.status = 'active'
+                           AND (m.role != 'author' OR NOT EXISTS (
+                               SELECT 1 FROM page_bans b WHERE b.page_id = m.page_id AND b.user_id = m.user_id
+                           )) THEN m.role END, ',') AS roles,
+                       MAX(CASE WHEN m.status = 'active'
+                           AND (m.role != 'author' OR NOT EXISTS (
+                               SELECT 1 FROM page_bans b WHERE b.page_id = m.page_id AND b.user_id = m.user_id
+                           )) THEN 1 ELSE 0 END) AS is_member,
                        CASE WHEN EXISTS (SELECT 1 FROM page_bans b WHERE b.page_id = p.page_id AND b.user_id = ?) THEN 'banned'
                             ELSE MAX(CASE WHEN m.role = 'author' THEN m.status END) END AS author_status
                 FROM pages p LEFT JOIN page_memberships m ON m.page_id = p.page_id AND m.user_id = ?
@@ -316,14 +334,65 @@ class AuthStore:
         return [dict(row) for row in rows]
 
     def ban_page_author(self, *, moderator_id: str, user_id: str, page_id: str, reason: str) -> bool:
+        """Block the author on one Page and hide their existing comments there."""
+        now = _format_time(_utc_now())
+        clean_reason = reason.strip()
         with self._connect() as conn:
             if not conn.execute("SELECT 1 FROM page_memberships WHERE user_id = ? AND page_id = ? AND role = 'moderator' AND status = 'active'", (moderator_id, page_id)).fetchone():
                 return False
-            if not conn.execute("SELECT 1 FROM page_memberships WHERE user_id = ? AND page_id = ? AND role = 'author'", (user_id, page_id)).fetchone():
+            if not conn.execute("SELECT 1 FROM auth_users WHERE user_id = ?", (user_id,)).fetchone():
                 return False
-            conn.execute("INSERT INTO page_bans (page_id, user_id, moderator_id, reason, created_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(page_id, user_id) DO UPDATE SET moderator_id = excluded.moderator_id, reason = excluded.reason, created_at = excluded.created_at", (page_id, user_id, moderator_id, reason, _format_time(_utc_now())))
+            if not conn.execute("SELECT 1 FROM pages WHERE page_id = ?", (page_id,)).fetchone():
+                return False
+            conn.execute("INSERT INTO page_bans (page_id, user_id, moderator_id, reason, created_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(page_id, user_id) DO UPDATE SET moderator_id = excluded.moderator_id, reason = excluded.reason, created_at = excluded.created_at", (page_id, user_id, moderator_id, clean_reason, now))
             conn.execute("UPDATE page_memberships SET status = 'rejected' WHERE page_id = ? AND user_id = ? AND role = 'author'", (page_id, user_id))
             conn.execute("UPDATE page_access_requests SET status = 'rejected' WHERE page_id = ? AND user_id = ? AND status = 'pending'", (page_id, user_id))
+
+            cases = conn.execute(
+                """
+                SELECT mc.case_id, mc.decision, mc.review_status, mc.ui_status
+                FROM comments c JOIN moderation_cases mc ON mc.comment_id = c.comment_id
+                WHERE c.page_id = ? AND c.author_user_id = ?
+                """,
+                (page_id, user_id),
+            ).fetchall()
+            conn.execute(
+                """
+                UPDATE comments
+                SET content_status = 'HIDDEN',
+                    content_version = content_version + CASE WHEN content_status != 'HIDDEN' THEN 1 ELSE 0 END,
+                    analysis_status = CASE WHEN analysis_status IN ('PENDING', 'PROCESSING') THEN 'CANCELLED' ELSE analysis_status END,
+                    llm_status = CASE WHEN llm_status IN ('PENDING', 'PROCESSING') THEN 'CANCELLED' ELSE llm_status END,
+                    llm_error_code = CASE WHEN llm_status IN ('PENDING', 'PROCESSING') THEN 'MODERATOR_DECIDED' ELSE llm_error_code END
+                WHERE page_id = ? AND author_user_id = ?
+                """,
+                (page_id, user_id),
+            )
+            for case in cases:
+                already_hidden = (
+                    case["decision"] in {"Hidden", "HIDE"}
+                    and case["review_status"] == "RESOLVED"
+                    and case["ui_status"] == "decided"
+                )
+                if already_hidden:
+                    continue
+                conn.execute(
+                    """
+                    UPDATE moderation_cases
+                    SET review_status = 'RESOLVED', ui_status = 'decided', decision = 'Hidden',
+                        reason = ?, decision_explanation = ?, row_version = row_version + 1, updated_at = ?
+                    WHERE case_id = ?
+                    """,
+                    (clean_reason, clean_reason, now, case["case_id"]),
+                )
+                conn.execute(
+                    """
+                    INSERT INTO moderation_decisions
+                        (decision_id, case_id, action, reason, explanation, actor_id, created_at)
+                    VALUES (?, ?, 'Hidden', ?, ?, ?, ?)
+                    """,
+                    (f"dec-{uuid.uuid4().hex[:10]}", case["case_id"], clean_reason, clean_reason, moderator_id, now),
+                )
         return True
 
     def decide_page_request(self, *, admin_id: str, request_id: str, approve: bool) -> bool:
@@ -424,6 +493,11 @@ class AuthStore:
                 raise ValueError("Không tìm thấy tài khoản.")
             if not conn.execute("SELECT 1 FROM pages WHERE page_id = ?", (page_id,)).fetchone():
                 raise ValueError("Không tìm thấy Page.")
+            if role == "author" and conn.execute(
+                "SELECT 1 FROM page_bans WHERE page_id = ? AND user_id = ?",
+                (page_id, user_id),
+            ).fetchone():
+                raise ValueError("Author này đã bị chặn khỏi Page.")
             if role == "moderator" and is_primary:
                 conn.execute("UPDATE page_memberships SET is_primary_moderator = 0 WHERE page_id = ?", (page_id,))
             conn.execute(
@@ -524,7 +598,14 @@ class AuthStore:
     def has_page_membership(self, user_id: str, page_id: str) -> bool:
         with self._connect() as conn:
             row = conn.execute(
-                "SELECT 1 FROM page_memberships WHERE user_id = ? AND page_id = ? AND status = 'active' LIMIT 1",
+                """
+                SELECT 1 FROM page_memberships m
+                WHERE m.user_id = ? AND m.page_id = ? AND m.status = 'active'
+                  AND (m.role != 'author' OR NOT EXISTS (
+                      SELECT 1 FROM page_bans b WHERE b.page_id = m.page_id AND b.user_id = m.user_id
+                  ))
+                LIMIT 1
+                """,
                 (user_id, page_id),
             ).fetchone()
         return row is not None

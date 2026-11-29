@@ -24,20 +24,40 @@
 7. Chạy kiểm tra tự động: `python -m pip install -r requirements-contracts.txt` và `python -m pytest -q`. CI cũng tự chạy bộ kiểm tra Python và build/type-check frontend mỗi khi push hoặc tạo pull request.
 8. Dùng repository Private `ManhTanTran/safespace`; chỉ đẩy *mã và tài liệu*, **không đẩy weights/secrets/dữ liệu huấn luyện**.
 
-## Clone và chạy kiểm tra cục bộ (Windows)
+## Clone và chạy SafeSpace (Windows)
+
+Repository hiện được giữ ở chế độ Private; người dùng cần được cấp quyền GitHub trước khi clone. Luồng UI theo Page có Author, Moderator và Community Admin. Không có tài khoản hoặc mật khẩu mặc định.
 
 ```powershell
-git clone https://github.com/ManhTanTran/safespace.git
+git clone --branch codex/user-auth-workspace https://github.com/ManhTanTran/safespace.git
 cd safespace
-py -3.11 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements-contracts.txt
-.\.venv\Scripts\python.exe -m pytest -q
+py -3.11 -m backend.app.auth_admin community-admin
+py -3.11 -m backend.app.seed_demo_posts
 ```
+
+Lệnh đầu tiên tạo Community Admin và hỏi email, tên, mật khẩu. Lệnh thứ hai thêm bài viết mẫu cho Page chưa có bài; chạy lại sẽ không tạo trùng. Database, tài khoản và phiên đăng nhập được giữ cục bộ, không nằm trong Git.
+
+Mở **PowerShell thứ nhất** để chạy backend:
+
+```powershell
+cd safespace
+py -3.11 -m backend.app.server
+```
+
+Mở **PowerShell thứ hai** để chạy UI:
+
+```powershell
+cd safespace\frontend
+npm install
+npm run dev
+```
+
+Mở `http://127.0.0.1:5173`. Đăng nhập từ `/user`; Admin tạo Page và phân công Moderator ở `/admin`. Author có thể đăng ký, mở Page đã tham gia, xem bài viết trong **Thảo luận** và **Bình luận của tôi**, rồi gửi comment. Page mở có thể tham gia từ khu vực Author. Xem thêm [hướng dẫn UI](frontend/README.md) và [hướng dẫn backend](backend/README.md).
 
 ## Repo đề xuất
 
 ```
-frontend/                  # React/TypeScript moderator UI prototype; local-only interactions
+frontend/                  # React/TypeScript UI cho Author, Moderator và Community Admin
 backend/                   # HTTP API + SQLite prototype và hàng chờ phân tích nền
 ml-service/                # Bundle verifier/inference library; weights remain local
 llm-worker/                # Async moderation brief
@@ -53,7 +73,7 @@ tests/contracts/           # Tests thuần cấu trúc, chưa phải integration
 ## Chưa có trong Git
 
 - **Không chứa `model.safetensors` hoặc tokenizer**. Tạo bundle cục bộ từ checkpoint đã cung cấp theo hướng dẫn ML bundle để chạy smoke inference.
-- Backend hiện là prototype HTTP server + SQLite, chưa có migration framework có phiên bản hoặc Docker Compose. Đăng nhập dùng chung; quyền Author, Moderator và Community Admin được cấp theo từng Page. Community Admin quản lý Page và thành viên ở `/admin`; Moderator xem hàng đợi Page được giao ở `/user` và pipeline/model test ở `/builder`; Author đăng ký và gửi bình luận nội bộ tại `/author`. Các bước bootstrap tài khoản Admin và Moderator được ghi trong `backend/README.md`.
+- Backend hiện là prototype HTTP server + SQLite, chưa có migration framework có phiên bản hoặc Docker Compose. Đăng nhập dùng chung; quyền Author, Moderator và Community Admin được cấp theo từng Page. Community Admin quản lý Page và thành viên ở `/admin`; Moderator xem hàng đợi comment và kiểm duyệt Author ở `/user`; Author làm việc trong Page tại `/author`. Nội dung bài viết mới nhất được hiển thị phía trên Thảo luận và Bình luận của tôi. Các bước bootstrap tài khoản và tạo dữ liệu demo được ghi trong `backend/README.md`.
 - Schema Page và membership được thêm theo kiểu nâng cấp tại chỗ; tài khoản và comment SQLite cũ được giữ lại. Cột `auth_users.role` cũ còn tồn tại để tương thích trong quá trình migration, nhưng endpoint bảo vệ tài nguyên kiểm tra quyền từ Page membership.
 - Bình luận được lưu trước; worker lấy tối đa 100 bình luận chờ và phân tích theo nhóm model tối đa 16 mục. Đây là luồng thử nghiệm cục bộ, chưa có cam kết về thông lượng production.
 - Release SHA và preprocessing đã xác minh; model vẫn chưa được phép activate. Chưa quyết định policy câu chữ/clauses chính thức, traffic rate, LLM budget hoặc API public version prefix.

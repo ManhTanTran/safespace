@@ -3,7 +3,15 @@ import { apiFetch } from './AuthWorkspace';
 
 type PagePost = { post_id: string; author_name: string; body: string; created_at: string };
 
-export function PagePosts({ pageId, canPublish = false, id }: { pageId: string; canPublish?: boolean; id?: string }) {
+type PagePostsProps = {
+  pageId: string;
+  canPublish?: boolean;
+  id?: string;
+  variant?: 'full' | 'discussion-context';
+  pageName?: string;
+};
+
+export function PagePosts({ pageId, canPublish = false, id, variant = 'full', pageName }: PagePostsProps) {
   const [posts, setPosts] = useState<PagePost[]>([]);
   const [body, setBody] = useState('');
   const [message, setMessage] = useState('');
@@ -34,6 +42,21 @@ export function PagePosts({ pageId, canPublish = false, id }: { pageId: string; 
       setBody(''); setMessage('Đã đăng bài viết.');
     } catch (error) { setMessage(error instanceof Error ? error.message : 'Chưa đăng được bài viết.'); }
     finally { setSending(false); }
+  }
+
+  if (variant === 'discussion-context') {
+    const latestPost = posts[0];
+    return <section className="author-post-context" aria-label="Bài viết mới nhất của Page">
+      <div className="author-post-context-heading">
+        <div><span>BÀI VIẾT MỚI NHẤT</span><h3>Nội dung bài viết</h3><p>Ngữ cảnh từ bài đăng gần nhất trên {pageName || 'Page'}.</p></div>
+      </div>
+      {message && <p className="author-post-context-message" role="status">{message}</p>}
+      {!message && !latestPost && <p className="author-post-context-message">Page chưa có bài viết để hiển thị.</p>}
+      {!message && latestPost && <article className="author-post-context-card">
+        <div className="author-comment-meta"><strong>{latestPost.author_name} · Quản lý Page</strong><time dateTime={latestPost.created_at}>{new Date(latestPost.created_at).toLocaleString('vi-VN')}</time></div>
+        <p className="author-comment-body page-post-body">{latestPost.body}</p>
+      </article>}
+    </section>;
   }
 
   return <section className="author-comments page-posts" id={id} aria-label="Bài viết của Page">

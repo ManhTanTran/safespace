@@ -291,6 +291,31 @@ class SafeSpaceRequestHandler(BaseHTTPRequestHandler):
             self._send_json(200, {"items": items})
             return
 
+        if path == "/api/moderation/authors":
+            page_id = str(query.get("page_id", [""])[0] or "")
+            if not page_id:
+                self._send_json(422, {"code": "MISSING_PAGE_ID", "message": "Chọn Page để xem danh sách Author."})
+                return
+            if self._require_role("moderator", page_id) is None:
+                return
+            self._send_json(200, {"items": STORE.list_page_authors(page_id)})
+            return
+
+        match_author_history = re.fullmatch(r"/api/moderation/authors/([^/]+)/hidden-comments", path)
+        if match_author_history:
+            page_id = str(query.get("page_id", [""])[0] or "")
+            if not page_id:
+                self._send_json(422, {"code": "MISSING_PAGE_ID", "message": "Chọn Page để xem lịch sử ẩn bình luận."})
+                return
+            if self._require_role("moderator", page_id) is None:
+                return
+            author_id = unquote(match_author_history.group(1))
+            if STORE.comment_count_for_author(page_id, author_id) == 0:
+                self._send_json(404, {"code": "AUTHOR_NOT_FOUND", "message": "Author không có bình luận trên Page này."})
+                return
+            self._send_json(200, {"items": STORE.list_hidden_comments_for_author(page_id, author_id)})
+            return
+
         if path == "/api/moderation/queue":
             moderator = self._require_role("moderator")
             if moderator is None:
@@ -313,8 +338,18 @@ class SafeSpaceRequestHandler(BaseHTTPRequestHandler):
                 )
                 return
             items = STORE.list_queue_cases(order=order, page_ids=allowed_page_ids)
+            author_comment_counts: dict[tuple[str, str], int] = {}
             for item in items:
-                item["author_hidden_count"] = STORE.hidden_count_for_author(item["page_id"], item["author_user_id"]) if item.get("author_user_id") else None
+                author_id = item.get("author_user_id")
+                if author_id:
+                    key = (str(item["page_id"]), str(author_id))
+                    if key not in author_comment_counts:
+                        author_comment_counts[key] = STORE.comment_count_for_author(*key)
+                    item["author_comment_count"] = author_comment_counts[key]
+                    item["author_hidden_count"] = STORE.hidden_count_for_author(*key)
+                else:
+                    item["author_comment_count"] = None
+                    item["author_hidden_count"] = None
             self._send_json(200, {"items": items, "next_cursor": None})
             return
 
@@ -954,6 +989,28 @@ class SafeSpaceRequestHandler(BaseHTTPRequestHandler):
             )
             return
 
+        match_page_author_ban = re.fullmatch(r"/api/moderation/pages/([^/]+)/authors/([^/]+)/ban", path)
+        if match_page_author_ban:
+            if not self._require_trusted_origin():
+                return
+            page_id = unquote(match_page_author_ban.group(1))
+            moderator = self._require_role("moderator", page_id)
+            if moderator is None:
+                return
+            author_id = unquote(match_page_author_ban.group(2))
+            reason = str(body.get("reason", "")).strip()
+            if not reason or len(reason) > 2000:
+                self._send_json(422, {"code": "INVALID_REASON", "message": "Vui lòng nhập lý do chặn, tối đa 2.000 ký tự."})
+                return
+            if author_id == str(moderator["user_id"]) or STORE.comment_count_for_author(page_id, author_id) == 0 or not AUTH.ban_page_author(moderator_id=str(moderator["user_id"]), user_id=author_id, page_id=page_id, reason=reason):
+                self._send_json(403, {"code": "BAN_FORBIDDEN", "message": "Không thể chặn tài khoản này trên Page."})
+                return
+            self._send_json(200, {
+                "message": "Đã chặn Author và ẩn các bình luận hiện có khỏi Page.",
+                "hidden_count": STORE.hidden_count_for_author(page_id, author_id),
+            })
+            return
+
         match_ban = re.fullmatch(r"/api/moderation/cases/([^/]+)/ban-author", path)
         if match_ban:
             if not self._require_trusted_origin():
@@ -971,7 +1028,10 @@ class SafeSpaceRequestHandler(BaseHTTPRequestHandler):
             if not page_id or not author_id or author_id == str(moderator["user_id"]) or not AUTH.ban_page_author(moderator_id=str(moderator["user_id"]), user_id=author_id, page_id=page_id, reason=reason):
                 self._send_json(403, {"code": "BAN_FORBIDDEN", "message": "Không thể chặn tài khoản này trên Page."})
                 return
-            self._send_json(200, {"message": "Đã chặn Author khỏi Page.", "hidden_count": STORE.hidden_count_for_author(page_id, author_id)})
+            self._send_json(200, {
+                "message": "Đã chặn Author và ẩn các bình luận hiện có khỏi Page.",
+                "hidden_count": STORE.hidden_count_for_author(page_id, author_id),
+            })
             return
 
         match_decision = re.fullmatch(r"/api/moderation/cases/([^/]+)/decision", path)

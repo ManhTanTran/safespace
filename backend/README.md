@@ -10,6 +10,16 @@ py -3.11 -m backend.app.server
 
 Backend lắng nghe tại `http://127.0.0.1:8000` và tạo database `backend/safespace.db` khi chạy lần đầu. Dashboard chạy ở `http://localhost:5173`; extension được nạp từ thư mục `extension/`.
 
+Để chạy UI, mở PowerShell thứ hai từ thư mục gốc repository:
+
+```powershell
+cd frontend
+npm install
+npm run dev
+```
+
+Mở `http://127.0.0.1:5173`. Cách chạy theo vai trò được ghi trong [frontend README](../frontend/README.md).
+
 ## Đăng nhập và quyền theo Page
 
 Đăng nhập dùng chung tại `/user`. Author tự đăng ký; Moderator và Community Admin dùng tài khoản được cấp. Sau khi đăng nhập, SafeSpace mở các quyền mà tài khoản có trên từng Page. Người có nhiều vai trò có thể chọn khu vực làm việc. Tài khoản cũ được giữ lại khi backend chạy migration SQLite.
@@ -19,6 +29,14 @@ Lần đầu, tạo Community Admin từ PowerShell ở thư mục gốc reposit
 ```powershell
 py -3.11 -m backend.app.auth_admin community-admin
 ```
+
+Sau khi tạo Admin, có thể tạo bài viết mẫu cho các Page để xem giao diện Author. Script chỉ thêm bài cho Page chưa có bài và có thể chạy lại an toàn:
+
+```powershell
+py -3.11 -m backend.app.seed_demo_posts
+```
+
+Các bài mẫu được viết rõ là nội dung demo. Database SQLite và tài khoản vẫn chỉ nằm trên máy local; chúng không được commit lên Git.
 
 Community Admin quản lý Page ở `/admin`. Có thể tạo Page YouTube, Website, Facebook, Instagram hoặc TikTok; mở cho Author tự tham gia hoặc khóa để chờ Admin duyệt. Moderator có thể được gán vào nhiều Page, với một Moderator chính cho mỗi Page.
 
@@ -30,7 +48,7 @@ py -3.11 -m backend.app.auth_admin
 
 Lệnh hỏi email, tên và mật khẩu; mật khẩu được nhập ẩn. Không có tài khoản hoặc mật khẩu mặc định. Sau khi đăng nhập, phiên được giữ trong cookie HttpOnly hết hạn sau 7 ngày; mật khẩu được băm bằng scrypt. Tài khoản Admin đầu tiên cần được tạo riêng bằng lệnh phía trên.
 
-Author gửi bình luận nội bộ ở `/author` và chọn Page có quyền Author. Bình luận đi qua model trước; comment model gắn cờ nằm trong **Đang chờ** khi chờ LLM/moderator, và chuyển sang **Đã xử lý** sau khi được đăng hoặc ẩn. Tài khoản chỉ đọc được bình luận do chính mình gửi. Comment YouTube đã thu thập được gắn vào Page có external ID trùng với video ID; nếu không khớp, comment vào Page YouTube demo. Việc gửi comment từ Author không đăng ra YouTube.
+Author mở Page ở `/author`; trong **Thảo luận** và **Bình luận của tôi**, bài viết mới nhất hiển thị phía trên danh sách bình luận. Author có thể gửi bình luận nội bộ; bình luận đi qua model trước, comment model gắn cờ nằm trong **Đang chờ** khi chờ LLM/moderator và chuyển sang **Đã xử lý** sau khi được đăng hoặc ẩn. Tài khoản chỉ đọc được bình luận do chính mình gửi. Comment YouTube đã thu thập được gắn vào Page có external ID trùng với video ID; nếu không khớp, comment vào Page YouTube demo. Việc gửi comment từ Author không đăng ra YouTube.
 
 Các API moderation, pipeline và Model Test yêu cầu session Moderator; hàng đợi, chi tiết và quyết định chỉ áp dụng cho Page moderator được phân công. Comment từ YouTube Extension là danh tính người bình luận bên ngoài, không phải tài khoản Author SafeSpace. Backend tiếp tục chỉ bind loopback, nên đăng nhập này dành cho prototype trên máy local, chưa phải triển khai Internet.
 
