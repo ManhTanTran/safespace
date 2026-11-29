@@ -4,6 +4,7 @@ import App from './App';
 import './styles/tokens.css';
 import './styles.css';
 import './operations-workspace.css';
+import './signal.css';
 
 createRoot(document.getElementById('root')!).render(
   <React.StrictMode>

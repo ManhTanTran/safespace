@@ -3298,3 +3298,25 @@ html[data-theme='light'] .community-admin-nav button.active > small { background
 @media (prefers-reduced-motion: reduce) {
   .author-page-tabs [role='tab'], .author-page-join { transition: none; }
 }
+
+/* Show/hide password toggle */
+.password-input { position: relative; }
+.auth-field .password-input input { padding-right: 42px; }
+.password-toggle { position: absolute; top: 50%; right: 6px; transform: translateY(-50%); display: grid; place-items: center; width: 32px; height: 32px; padding: 0; color: var(--muted-2); background: transparent; border: 0; border-radius: 6px; cursor: pointer; }
+.password-toggle:hover, .password-toggle:focus-visible { color: var(--text); background: var(--line-bright); }
+.auth-field .password-input input::-ms-reveal { display: none; }
+
+/* Admin notices float so they stay visible while scrolled down to a form. */
+.community-admin-toast { position: fixed; right: 20px; bottom: 20px; z-index: 50; display: flex; align-items: flex-start; gap: 10px; max-width: min(420px, calc(100vw - 32px)); margin: 0; box-shadow: 0 8px 24px #0f1d2a2e; }
+.community-admin-toast > span { flex: 1; line-height: 1.45; }
+.community-admin-toast > button { display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 5px; background: transparent; color: inherit; cursor: pointer; }
+.community-admin-toast > button:hover { background: #0000000f; }
+html[data-theme='dark'] .community-admin-toast { color: #c9f0d7; background: #17302a; border-color: #315941; }
+@media (max-width: 720px) { .community-admin-toast { right: 16px; bottom: 16px; } }
+
+/* Member columns share one layout; primary moderator = solid (bold) role pill. */
+.member-management-card .managed-page-moderators { display: block; }
+.managed-role.managed-role-moderator.is-primary { border-color: #087e4c; background: #087e4c; color: #fff; font-weight: 800; }
+html[data-theme='dark'] .managed-role.managed-role-moderator.is-primary { border-color: #3fae78; background: #2f8f60; color: #fff; }
+.managed-role.managed-role-moderator.is-primary-moderator { border-color: #087e4c; background: #087e4c; color: #fff; font-weight: 800; }
+html[data-theme='dark'] .managed-role.managed-role-moderator.is-primary-moderator { border-color: #3fae78; background: #2f8f60; color: #fff; }

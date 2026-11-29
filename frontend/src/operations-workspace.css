@@ -157,3 +157,30 @@ html[data-theme] .ops-workspace .moderator-page-overview-table td { font-size: 1
   .author-shell .author-page-switcher { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .author-shell .author-nav-back { grid-column: 1 / -1; }
 }
+
+/* Sidebar stays dark green in both themes: pin its palette so light-theme
+   surface rules don't leak dark text / white buttons into it. */
+.ops-workspace :is(.community-admin-sidebar, .author-sidebar, .sidebar) {
+  --side-text: #e4f4eb;
+  --side-muted: #9fbfb1;
+  --side-accent: #7fdcae;
+  --side-hover: #1a382f;
+  --side-chip: #1d3a31;
+  --side-line: #365447;
+  color: var(--side-text);
+}
+html[data-theme] .ops-workspace.ops-workspace :is(.community-admin-sidebar, .author-sidebar, .sidebar) :is(.community-admin-brand, .author-brand, .brand-copy, .workspace-copy, .community-admin-profile, .author-profile, .profile-copy) strong { color: var(--side-text); }
+html[data-theme] .ops-workspace.ops-workspace :is(.community-admin-sidebar, .author-sidebar, .sidebar) :is(.community-admin-brand, .author-brand, .brand-copy) strong span { color: var(--side-accent); }
+html[data-theme] .ops-workspace.ops-workspace :is(.community-admin-sidebar, .author-sidebar, .sidebar) :is(.community-admin-brand small, .author-brand small, .brand-copy small, .workspace-copy small, .community-admin-role, .author-workspace-label, .author-navigation-group-label, .nav-label, .community-admin-profile small, .author-profile small, .profile-copy small) { color: var(--side-muted); }
+html[data-theme] .ops-workspace.ops-workspace :is(.community-admin-sidebar, .author-sidebar, .sidebar) :is(.community-admin-brand > span, .author-brand > span, .brand-mark, .workspace-avatar, .community-admin-avatar, .author-avatar, .profile-avatar) { color: var(--side-accent); background: var(--side-chip); }
+html[data-theme] .ops-workspace.ops-workspace :is(.community-admin-sidebar, .author-sidebar, .sidebar) :is(.community-admin-nav button, .nav-item, .author-nav, .mode-switcher button):not(.active, .selected) { color: var(--side-text); background: transparent; border-color: transparent; box-shadow: none; }
+html[data-theme] .ops-workspace.ops-workspace :is(.community-admin-sidebar, .author-sidebar, .sidebar) :is(.community-admin-nav button, .nav-item, .author-nav, .mode-switcher button):not(.active, .selected):hover { color: var(--side-text); background: var(--side-hover); }
+html[data-theme] .ops-workspace.ops-workspace :is(.community-admin-sidebar, .author-sidebar, .sidebar) :is(.community-admin-nav button, .nav-item, .author-nav, .mode-switcher button):is(.active, .selected) { color: var(--side-text); background: #234639; border-color: #426b59; box-shadow: none; }
+html[data-theme] .ops-workspace.ops-workspace :is(.community-admin-sidebar, .author-sidebar, .sidebar) :is(.community-admin-nav button > small:not(.has-attention), .nav-count, .author-nav > span:not(.author-page-nav-copy)) { color: #cfe7da; background: var(--side-chip); }
+html[data-theme] .ops-workspace.ops-workspace :is(.community-admin-sidebar, .author-sidebar, .sidebar) :is(.mode-switcher, .workspace-switcher, .help-card) { color: var(--side-text); background: #15332a; border-color: var(--side-line); }
+html[data-theme] .ops-workspace.ops-workspace :is(.community-admin-sidebar, .author-sidebar, .sidebar) .help-card :is(strong, p) { color: var(--side-text); }
+html[data-theme] .ops-workspace.ops-workspace :is(.community-admin-sidebar, .author-sidebar, .sidebar) :is(.community-admin-profile, .author-profile, .sidebar-bottom, .profile-row) { border-color: var(--side-line); }
+html[data-theme] .ops-workspace.ops-workspace :is(.community-admin-sidebar, .author-sidebar, .sidebar) :is(.community-admin-profile button, .author-profile button, .profile-logout, .collapse-button) { color: var(--side-text); background: transparent; border-color: var(--side-line); }
+html[data-theme] .ops-workspace.ops-workspace .sidebar .help-card .help-icon { color: var(--side-text); background: var(--side-chip); border-color: var(--side-line); }
+html[data-theme] .ops-workspace.ops-workspace .sidebar .help-card button { color: var(--side-accent); background: transparent; }
+html[data-theme] .ops-workspace.ops-workspace .author-sidebar .author-page-nav > .author-page-nav-copy { color: inherit; background: transparent; }

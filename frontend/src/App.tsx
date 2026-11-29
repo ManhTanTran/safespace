@@ -37,7 +37,7 @@ import {
   X,
 } from 'lucide-react';
 import type { ReactNode } from 'react';
-import { apiFetch, AuthScreen, AuthorWorkspace, BACKEND_URL, ForcedPasswordChange, THEME_STORAGE_KEY, userInitials, type AuthUser } from './AuthWorkspace';
+import { apiFetch, AuthScreen, AuthShell, AuthorWorkspace, BACKEND_URL, ForcedPasswordChange, THEME_STORAGE_KEY, userInitials, type AuthUser } from './AuthWorkspace';
 import { AdminWorkspace } from './AdminWorkspace';
 import { PipelineDemoPage } from './PipelineDemo';
 import { llmErrorMessage, type PipelineComment } from './PipelineLive';
@@ -410,7 +410,7 @@ function WorkspaceChooser({ user, onChoose, onLogout }: { user: AuthUser; onChoo
     moderator: { name: 'Moderator', description: 'Mở hàng đợi kiểm duyệt của các Page được giao.' },
     community_admin: { name: 'Community Admin', description: 'Tạo Page, quản lý thành viên và phân công.' },
   };
-  return <main className="auth-page"><section className="auth-card"><div className="auth-brand"><span><ShieldCheck size={23} /></span><div><strong>safe<span>space</span></strong><small>TRUST & SAFETY</small></div></div><div className="auth-heading"><p className="auth-eyebrow">XIN CHÀO, {user.display_name.toLocaleUpperCase('vi-VN')}</p><h1>Chọn khu vực</h1><p>Tài khoản của bạn có nhiều quyền trên các Page.</p></div><div className="workspace-role-list">{(user.roles ?? [user.role]).map((role) => <button type="button" key={role} onClick={() => onChoose(role)}><strong>{labels[role].name}</strong><span>{labels[role].description}</span><ArrowUpRight size={16} /></button>)}</div><button type="button" className="auth-switch-copy" onClick={onLogout}>Đăng xuất</button></section></main>;
+  return <AuthShell label="Chọn khu vực làm việc"><div className="auth-heading"><p className="auth-eyebrow">XIN CHÀO, {user.display_name.toLocaleUpperCase('vi-VN')}</p><h1>Chọn khu vực</h1><p>Tài khoản của bạn có nhiều quyền trên các Page.</p></div><div className="workspace-role-list">{(user.roles ?? [user.role]).map((role) => <button type="button" key={role} onClick={() => onChoose(role)}><strong>{labels[role].name}</strong><span>{labels[role].description}</span><ArrowUpRight size={16} /></button>)}</div><button type="button" className="auth-switch-copy" onClick={onLogout}>Đăng xuất</button></AuthShell>;
 }
 
 function ModeratorWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUser; onLogout: () => void; onSwitchRole: () => void }) {

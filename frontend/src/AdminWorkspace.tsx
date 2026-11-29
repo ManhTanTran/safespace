@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { AlertTriangle, Check, ChevronDown, ChevronUp, FileUp, KeyRound, LayoutGrid, LogOut, Plus, Search, ShieldCheck, Sun, Moon, Trash2, Users, UserPlus } from 'lucide-react';
+import { AlertTriangle, Check, ChevronDown, ChevronUp, FileUp, KeyRound, LayoutGrid, LogOut, Plus, Search, ShieldCheck, Sun, Moon, Trash2, Users, UserPlus, X } from 'lucide-react';
 import { apiFetch, THEME_STORAGE_KEY, userInitials, type AuthUser } from './AuthWorkspace';
 import { PagePosts } from './PagePosts';
 
@@ -74,6 +74,12 @@ export function AdminWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUse
   const [importProgress, setImportProgress] = useState<Record<string, string>>({});
 
   useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(''), 6000);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
+
+  useEffect(() => {
     document.documentElement.dataset.theme = theme;
     window.localStorage.setItem(THEME_STORAGE_KEY, theme);
   }, [theme]);
@@ -140,7 +146,10 @@ export function AdminWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUse
       body: JSON.stringify({ user_id: selectedAccount, role: 'moderator', is_primary: Boolean(assignPrimaryByPage[page.page_id]) }),
     });
     const payload = await response.json().catch(() => ({}));
-    setNotice(response.ok ? 'Đã cập nhật quyền trên Page.' : payload.message || 'Không thể phân công tài khoản.');
+    setNotice(response.ok ? 'Đã cập nhật quyền trên Page.'
+      : response.status === 401 || response.status === 403
+        ? (payload.message || 'Tài khoản này không có quyền truy cập.') + ' Có thể trình duyệt đang đăng nhập tài khoản khác ở tab khác. Hãy tải lại trang và đăng nhập lại bằng tài khoản Community Admin.'
+        : payload.message || 'Không thể phân công tài khoản.');
     if (response.ok) {
       setAssignPrimaryByPage((current) => ({ ...current, [page.page_id]: false }));
       setSelectedAccount('');
@@ -449,7 +458,7 @@ export function AdminWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUse
             <div><span><UserPlus size={16} /> Yêu cầu tham gia</span><strong>{pendingRequestCount}</strong></div>
             <div><span><ShieldCheck size={16} /> Kháng nghị chờ phân công</span><strong>{unassignedAppealCount}</strong></div>
           </section>
-          {notice && <div className="community-admin-notice" role="status">{notice}</div>}
+          {notice && <div className="community-admin-notice community-admin-toast" role="status"><span>{notice}</span><button type="button" onClick={() => setNotice('')} aria-label="Đóng thông báo"><X size={14} aria-hidden="true" /></button></div>}
           {temporaryCredential && <section className="temporary-credential"><KeyRound size={18} /><div><strong>Tài khoản Moderator mới: {temporaryCredential.name}</strong><p>Email: {temporaryCredential.email} · Mật khẩu tạm: <code>{temporaryCredential.password}</code></p><small>Hãy gửi mật khẩu an toàn. Moderator sẽ phải đổi mật khẩu ngay lần đăng nhập đầu tiên.</small></div><button type="button" onClick={() => setTemporaryCredential(null)} aria-label="Đóng"><Check size={16} /></button></section>}
 
           <section className="community-admin-tab-panel" id="admin-workspace-tab-panel" role="tabpanel" aria-labelledby={activeTab === 'pages' ? 'admin-tab-pages' : 'admin-tab-members'}>
