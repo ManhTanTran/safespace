@@ -477,7 +477,7 @@ blockquote { padding: 13px 14px; color: #e0e6ee; font-size: 15px; line-height: 1
 .signal-track { height: 6px; }
 .signal-row > strong { color: #e0e6ee; font-size: 12px; }
 .signal-footnote { color: #c6b482; font-size: 11px; }
-.decision-box { position: sticky; bottom: 12px; z-index: 3; padding: 16px; box-shadow: 0 -5px 20px #080b1280; }
+.decision-box { padding: 16px; }
 .decision-header span { color: #b0c0b8; font-size: 12px; }
 .reason-label { margin: 13px 0 7px; color: #d1dbd4; font-size: 12px; }
 .reason-label span { color: #ccb98f; }
@@ -3082,7 +3082,7 @@ html[data-theme='light'] .moderator-shell :is(button, a, input, select, textarea
   .moderator-shell .queue-controls { padding-inline: 12px; }
   .moderator-shell .case-list { max-height: 52vh; }
   .moderator-shell .detail-panel { padding: 15px; }
-  .moderator-shell .decision-box { position: static; padding: 14px; }
+  .moderator-shell .decision-box { padding: 14px; }
 }
 @media (max-width: 420px) {
   .moderator-shell .topbar { padding-inline: 8px; }
