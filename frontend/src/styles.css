@@ -3339,3 +3339,12 @@ html[data-theme='dark'] .community-admin-toast { color: #c9f0d7; background: #17
 html[data-theme='dark'] .managed-role.managed-role-moderator.is-primary { border-color: #3fae78; background: #2f8f60; color: #fff; }
 .managed-role.managed-role-moderator.is-primary-moderator { border-color: #087e4c; background: #087e4c; color: #fff; font-weight: 800; }
 html[data-theme='dark'] .managed-role.managed-role-moderator.is-primary-moderator { border-color: #3fae78; background: #2f8f60; color: #fff; }
+
+/* Keep the account and logout control aligned across the Admin and Moderator sidebars. */
+.workspace-account-row { display: flex; align-items: center; gap: 9px; padding: 16px 3px 0; }
+.sidebar-bottom > .workspace-account-row { margin-top: 15px; }
+.workspace-account-avatar { width: 34px; height: 34px; flex: 0 0 34px; font-size: 12px; }
+.workspace-account-copy { min-width: 0; flex: 1; display: grid; gap: 3px; }
+.workspace-account-copy strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+.workspace-account-copy small { font-size: 11px; }
+.workspace-account-logout { width: 34px; height: 34px; flex: 0 0 34px; border-radius: 8px; }

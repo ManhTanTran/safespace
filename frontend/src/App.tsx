@@ -943,10 +943,10 @@ function ModeratorWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUser; 
             <p>Mở video YouTube và bấm Quét trên Extension để đẩy cmt về đây.</p>
             <button onClick={() => void syncWithBackend(true)}>Đồng bộ ngay <ArrowUpRight size={13} /></button>
           </div>}
-          <div className="profile-row">
-            <div className="profile-avatar">{userInitials(user.display_name)}</div>
-            <div className="profile-copy"><strong>{user.display_name}</strong><small>Moderator</small></div>
-            <button className="profile-logout" type="button" onClick={onLogout} aria-label="Đăng xuất" title="Đăng xuất"><LogOut size={16} aria-hidden="true" /></button>
+          <div className="profile-row workspace-account-row">
+            <div className="profile-avatar workspace-account-avatar">{userInitials(user.display_name)}</div>
+            <div className="profile-copy workspace-account-copy"><strong>{user.display_name}</strong><small>Moderator</small></div>
+            <button className="profile-logout workspace-account-logout" type="button" onClick={onLogout} aria-label="Đăng xuất" title="Đăng xuất"><LogOut size={16} aria-hidden="true" /></button>
           </div>
         </div>
       </aside>
