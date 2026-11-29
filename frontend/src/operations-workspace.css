@@ -135,14 +135,9 @@ html[data-theme] .author-shell .author-topbar { background: var(--ops-canvas); }
 .author-shell .author-stats { order: 4; width: 100%; }
 .author-shell #author-comments { order: 5; width: 100%; }
 .moderator-ban-control { display: grid; gap: 6px; margin: 12px 0; padding: 10px; border: 1px solid var(--ops-line); border-radius: var(--ss-radius-control); color: var(--ops-ink); }
-.moderator-ban-control .moderator-ban-summary { display: flex; width: 100%; min-height: 36px; align-items: center; justify-content: space-between; gap: 10px; padding: 0; color: inherit; background: transparent; border: 0; font: inherit; font-weight: 650; text-align: left; }
-.moderator-ban-summary svg { flex: 0 0 auto; color: var(--ops-muted); transition: transform var(--ss-dur-feedback) var(--ss-ease-out); }
-.moderator-ban-summary[aria-expanded='true'] svg { transform: rotate(180deg); }
-.moderator-ban-form { display: grid; gap: 6px; padding-top: 7px; border-top: 1px solid var(--ops-line); }
-.moderator-ban-form[hidden] { display: none; }
+.moderator-ban-control[hidden] { display: none; }
 .moderator-ban-control textarea { width: 100%; padding: 8px; border: 1px solid var(--ops-line); border-radius: var(--ss-radius-control); color: var(--ops-ink); background: var(--ops-panel); font: inherit; }
 .moderator-ban-control button { justify-self: start; }
-.moderator-ban-control .moderator-ban-summary { justify-self: stretch; }
 html[data-theme] .ops-workspace .page-management-item.expanded .page-management-row { background: var(--ops-selected); }
 .ops-author-columns { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; gap: 14px; }
 .ops-author-column { display: grid; min-width: 0; gap: 12px; }

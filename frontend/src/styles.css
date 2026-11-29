@@ -2941,6 +2941,15 @@ html[data-theme='dark'] .managed-page-member-header:hover .managed-page-visibili
 .moderator-shell .author-avatar { width: 40px; height: 40px; flex-basis: 40px; font-size: 12px; }
 .moderator-shell .detail-author strong { font-size: 14px; }
 .moderator-shell .detail-author span { color: var(--mod-muted); font-size: 11px; }
+.moderator-shell .detail-author-copy { display: grid; min-width: 0; flex: 1; gap: 6px; }
+.moderator-shell .detail-author-heading { display: flex; min-width: 0; flex-wrap: wrap; align-items: center; gap: 8px; }
+.moderator-shell .author-hidden-count { display: inline-flex; min-height: 36px; flex: 0 0 auto; align-items: center; gap: 5px; padding: 0 9px; color: var(--mod-muted); background: var(--mod-surface-raised); border: 1px solid var(--mod-border); border-radius: 999px; font: 600 11px/1.2 var(--ss-font-body); cursor: pointer; transition: color var(--ss-dur-feedback) var(--ss-ease-out), background var(--ss-dur-feedback) var(--ss-ease-out), border-color var(--ss-dur-feedback) var(--ss-ease-out); }
+.moderator-shell .author-hidden-count:hover { color: var(--mod-text); border-color: var(--mod-border-strong); }
+.moderator-shell .author-hidden-count.is-attention { color: var(--ss-risk-high); background: var(--ss-risk-high-soft); border-color: color-mix(in srgb, var(--ss-risk-high) 45%, var(--mod-border)); }
+.moderator-shell .author-hidden-count.is-attention:hover { background: color-mix(in srgb, var(--ss-risk-high) 20%, var(--mod-surface-raised)); }
+.moderator-shell .detail-author .author-hidden-count > span { display: inline; color: inherit; font-size: inherit; line-height: 1; }
+.moderator-shell .author-hidden-count > svg:last-child { transition: transform var(--ss-dur-feedback) var(--ss-ease-out); }
+.moderator-shell .author-hidden-count[aria-expanded='true'] > svg:last-child { transform: rotate(180deg); }
 .moderator-shell .source-card { margin: 14px 0 18px; padding: 12px; background: var(--mod-surface-raised); border-color: var(--mod-border); border-radius: 10px; }
 .moderator-shell .source-card small { font-size: 9px; }
 .moderator-shell .source-card strong { font-size: 12px; }
