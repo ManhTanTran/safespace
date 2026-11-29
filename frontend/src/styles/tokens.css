@@ -61,9 +61,9 @@
   --ss-violet-300: #b49cff;
   --ss-violet-700: #6342c9;
 
-  /* Typography: all three families ship a Vietnamese subset on Google Fonts. */
+  /* Shared Vietnamese UI typeface; monospace remains for identifiers and code. */
   --ss-font-display: 'Be Vietnam Pro', 'Segoe UI', system-ui, sans-serif;
-  --ss-font-body: 'Inter', 'Segoe UI', system-ui, sans-serif;
+  --ss-font-body: var(--ss-font-display);
   --ss-font-mono: 'JetBrains Mono', 'Cascadia Mono', Consolas, ui-monospace, monospace;
   --ss-text-xs: 12px;
   --ss-text-sm: 13px;
