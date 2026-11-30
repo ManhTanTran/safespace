@@ -3542,3 +3542,22 @@ html[data-theme='dark'] .managed-role.managed-role-moderator.is-primary-moderato
 @media (prefers-reduced-motion: reduce) {
   .author-sidebar-page-picker-trigger > svg:last-child, .author-page-write-button, .author-page-view-nav button { transition: none; }
 }
+
+/* Keep the managed-page count visually balanced with its adjacent action. */
+.community-admin-page-count,
+.community-admin-primary-page {
+  box-sizing: border-box;
+  width: 118px;
+  min-width: 118px;
+  height: 42px;
+  min-height: 42px;
+}
+.community-admin-page-count {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 8px;
+}
+.community-admin-page-count strong { flex: 0 0 auto; font-size: 22px; line-height: 1; }
+.community-admin-page-count span { min-width: 0; font-size: 9px; line-height: 1.15; }
+.community-admin-primary-page { padding-inline: 10px; }

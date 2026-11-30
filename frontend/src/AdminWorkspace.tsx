@@ -430,12 +430,12 @@ export function AdminWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUse
           <div className="community-admin-heading">
             <div><span>QUẢN LÝ CỘNG ĐỒNG</span><h1>{activeTab === 'pages' ? 'Quản lý Page' : 'Quản lý thành viên'}</h1><p>{activeTab === 'pages' ? 'Tạo Page, xem nguồn dữ liệu và cập nhật quy tắc cộng đồng.' : 'Phân công vai trò trên từng Page, tạo Moderator và duyệt yêu cầu tham gia.'}</p></div>
             <div className="community-admin-heading-actions">
-              <div className="community-admin-count"><strong>{activeTab === 'pages' ? pages.length : assignedUserCount}</strong><span>{activeTab === 'pages' ? 'Page đang quản lý' : 'Người có phân công'}</span></div>
+              <div className={`community-admin-count${activeTab === 'pages' ? ' community-admin-page-count' : ''}`}><strong>{activeTab === 'pages' ? pages.length : assignedUserCount}</strong><span>{activeTab === 'pages' ? 'Page đang quản lý' : 'Người có phân công'}</span></div>
               {activeTab === 'members' && <button type="button" className="community-admin-primary" aria-expanded={showCreateModerator} onClick={() => setShowCreateModerator((open) => !open)} disabled={pages.length === 0} title={pages.length === 0 ? 'Tạo Page trước khi tạo Moderator' : undefined}>
                 {showCreateModerator ? <ChevronUp size={16} aria-hidden="true" /> : <UserPlus size={16} aria-hidden="true" />}
                 {showCreateModerator ? 'Đóng form' : 'Tạo Moderator'}
               </button>}
-              {activeTab === 'pages' && <button type="button" className="community-admin-primary" aria-expanded={showCreatePage} onClick={() => setShowCreatePage((open) => !open)}>
+              {activeTab === 'pages' && <button type="button" className="community-admin-primary community-admin-primary-page" aria-expanded={showCreatePage} onClick={() => setShowCreatePage((open) => !open)}>
                 {showCreatePage ? <ChevronUp size={16} aria-hidden="true" /> : <Plus size={16} aria-hidden="true" />}
                 {showCreatePage ? 'Thu gọn' : 'Tạo Page'}
               </button>}
