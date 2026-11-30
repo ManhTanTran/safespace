@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { AlertTriangle, Check, KeyRound, LogOut, Moon, Search, ShieldCheck, Sun, UserPlus, Users, X } from 'lucide-react';
+import { AlertTriangle, Check, ChevronDown, Globe2, KeyRound, LogOut, Moon, Plus, Search, ShieldCheck, Sun, UserPlus, Users, X } from 'lucide-react';
 import { apiFetch, THEME_STORAGE_KEY, userInitials, type AuthUser } from './AuthWorkspace';
 
 type PageMembership = {
@@ -10,7 +10,15 @@ type PageMembership = {
   status: string;
   is_primary_moderator: number;
 };
-type ManagedPage = { page_id: string; name: string; platform: string };
+type ManagedPage = {
+  page_id: string;
+  name: string;
+  platform: string;
+  external_id: string;
+  policy_text: string;
+  access_mode: 'open' | 'locked';
+  members?: PageMembership[];
+};
 type ModeratorAccount = {
   user_id: string;
   display_name: string;
@@ -53,11 +61,24 @@ export function AdminWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUse
   const [theme, setTheme] = useState<'dark' | 'light'>(() => window.localStorage.getItem(THEME_STORAGE_KEY) === 'light' ? 'light' : 'dark');
   const [pages, setPages] = useState<ManagedPage[]>([]);
   const [accounts, setAccounts] = useState<ModeratorAccount[]>([]);
+  const [activeSection, setActiveSection] = useState<'pages' | 'moderators'>('pages');
   const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState('');
   const [search, setSearch] = useState('');
   const [pageFilter, setPageFilter] = useState('all');
   const [showCreateModerator, setShowCreateModerator] = useState(false);
+  const [showCreatePage, setShowCreatePage] = useState(false);
+  const [expandedPageId, setExpandedPageId] = useState<string | null>(null);
+  const [pageSearch, setPageSearch] = useState('');
+  const [pageDrafts, setPageDrafts] = useState<Record<string, { name: string; external_id: string; access_mode: 'open' | 'locked'; policy_text: string }>>({});
+  const [pageName, setPageName] = useState('');
+  const [platform, setPlatform] = useState('web');
+  const [externalId, setExternalId] = useState('');
+  const [accessMode, setAccessMode] = useState<'open' | 'locked'>('open');
+  const [newPolicyText, setNewPolicyText] = useState('');
+  const [newPagePrimaryModeratorId, setNewPagePrimaryModeratorId] = useState('');
+  const [creatingPage, setCreatingPage] = useState(false);
+  const [savingPageId, setSavingPageId] = useState('');
   const [showAssignment, setShowAssignment] = useState(false);
   const [createPageId, setCreatePageId] = useState('');
   const [assignmentPageId, setAssignmentPageId] = useState('');
@@ -102,6 +123,12 @@ export function AdminWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUse
       const loadedPages: ManagedPage[] = Array.isArray(pagePayload.items) ? pagePayload.items : [];
       const loadedAccounts: ModeratorAccount[] = Array.isArray(accountPayload.items) ? accountPayload.items : [];
       setPages(loadedPages);
+      setPageDrafts((current) => Object.fromEntries(loadedPages.map((page) => [page.page_id, current[page.page_id] ?? {
+        name: page.name,
+        external_id: page.external_id ?? '',
+        access_mode: page.access_mode ?? 'open',
+        policy_text: page.policy_text ?? '',
+      }])));
       setAccounts(loadedAccounts);
       setCreatePageId((current) => loadedPages.some((page) => page.page_id === current) ? current : loadedPages[0]?.page_id ?? '');
       setAssignmentPageId((current) => loadedPages.some((page) => page.page_id === current) ? current : loadedPages[0]?.page_id ?? '');
@@ -119,6 +146,68 @@ export function AdminWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUse
     }, 15000);
     return () => window.clearInterval(timer);
   }, []);
+
+  async function createPage(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (creatingPage) return;
+    setCreatingPage(true);
+    try {
+      const response = await apiFetch('/api/admin/pages', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: pageName, platform, external_id: externalId, access_mode: accessMode, policy_text: newPolicyText, primary_moderator_id: newPagePrimaryModeratorId || null }),
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(payload.message || 'Chưa tạo được Page.');
+      setPageName('');
+      setExternalId('');
+      setNewPolicyText('');
+      setNewPagePrimaryModeratorId('');
+      setPlatform('web');
+      setAccessMode('open');
+      setShowCreatePage(false);
+      setNotice(`Đã tạo Page “${payload.page?.name ?? pageName}”.`);
+      await refresh(true);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : 'Chưa tạo được Page.');
+    } finally {
+      setCreatingPage(false);
+    }
+  }
+
+  async function savePage(page: ManagedPage) {
+    const draft = pageDrafts[page.page_id] ?? {
+      name: page.name,
+      external_id: page.external_id ?? '',
+      access_mode: page.access_mode ?? 'open',
+      policy_text: page.policy_text ?? '',
+    };
+    setSavingPageId(page.page_id);
+    try {
+      const settingsResponse = await apiFetch(`/api/admin/pages/${encodeURIComponent(page.page_id)}/settings`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: draft.name, external_id: draft.external_id, access_mode: draft.access_mode }),
+      });
+      const settingsPayload = await settingsResponse.json().catch(() => ({}));
+      if (!settingsResponse.ok) throw new Error(settingsPayload.message || 'Không cập nhật được thông tin Page.');
+      const policyResponse = await apiFetch(`/api/admin/pages/${encodeURIComponent(page.page_id)}/policy`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ policy_text: draft.policy_text }),
+      });
+      const policyPayload = await policyResponse.json().catch(() => ({}));
+      if (!policyResponse.ok) throw new Error(policyPayload.message || 'Không lưu được quy tắc Page.');
+      setNotice(`Đã cập nhật Page “${draft.name}”.`);
+      setExpandedPageId(null);
+      await refresh(true);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : 'Không cập nhật được Page.');
+      await refresh(true);
+    } finally {
+      setSavingPageId('');
+    }
+  }
 
   async function createModerator(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -253,6 +342,11 @@ export function AdminWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUse
     const matchesPage = pageFilter === 'all' || memberships.some((membership) => membership.page_id === pageFilter);
     return matchesSearch && matchesPage;
   });
+  const filteredPages = pages.filter((page) => {
+    const query = pageSearch.trim().toLocaleLowerCase();
+    return !query || `${page.name} ${page.external_id ?? ''} ${PLATFORM_LABELS[page.platform] ?? page.platform}`.toLocaleLowerCase().includes(query);
+  });
+  const moderatorManagedPageCount = pages.filter((page) => page.members?.some((member) => member.role === 'moderator' && member.status === 'active')).length;
 
   return (
     <div className="community-admin-shell ops-workspace moderator-admin-workspace">
@@ -260,16 +354,19 @@ export function AdminWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUse
         <div className="community-admin-brand"><span><ShieldCheck size={21} aria-hidden="true" /></span><div><strong>safe<span>space</span></strong><small>TRUST &amp; SAFETY</small></div></div>
         <div className="community-admin-role">COMMUNITY ADMIN</div>
         <nav className="community-admin-nav moderator-admin-nav" aria-label="Điều hướng">
-          <a className="moderator-admin-nav-link active" href="/admin" aria-current="page">
+          <button type="button" className={`moderator-admin-nav-link${activeSection === 'pages' ? ' active' : ''}`} aria-current={activeSection === 'pages' ? 'page' : undefined} onClick={() => setActiveSection('pages')}>
+            <Globe2 size={17} aria-hidden="true" /><span>Quản lý Page</span><small>{pages.length}</small>
+          </button>
+          <button type="button" className={`moderator-admin-nav-link${activeSection === 'moderators' ? ' active' : ''}`} aria-current={activeSection === 'moderators' ? 'page' : undefined} onClick={() => setActiveSection('moderators')}>
             <Users size={17} aria-hidden="true" /><span>Quản lý Moderator</span><small>{moderators.length}</small>
-          </a>
+          </button>
         </nav>
-        <p className="moderator-admin-sidebar-note">Điều phối tài khoản và phạm vi phụ trách theo Page.</p>
+        <p className="moderator-admin-sidebar-note">Quản lý Page và phân công Moderator. Moderator phụ trách comment, Author.</p>
         <div className="community-admin-profile workspace-account-row"><div className="community-admin-avatar workspace-account-avatar">{userInitials(user.display_name)}</div><div className="workspace-account-copy"><strong>{user.display_name}</strong><small>Community Admin</small></div><button className="workspace-account-logout" type="button" onClick={onLogout} aria-label="Đăng xuất" title="Đăng xuất"><LogOut size={16} aria-hidden="true" /></button></div>
       </aside>
       <main className="community-admin-main">
         <header className="community-admin-topbar">
-          <div><span>SafeSpace</span><strong>/ Quản lý Moderator</strong></div>
+          <div><span>SafeSpace</span><strong>/ {activeSection === 'pages' ? 'Quản lý Page' : 'Quản lý Moderator'}</strong></div>
           <div>
             {(user.roles?.length ?? 0) > 1 && <button type="button" className="community-admin-refresh" onClick={onSwitchRole}>Đổi vai trò</button>}
             <button type="button" className="community-admin-theme" onClick={() => setTheme((current) => current === 'dark' ? 'light' : 'dark')} aria-label={theme === 'dark' ? 'Chuyển sang giao diện sáng' : 'Chuyển sang giao diện tối'} aria-pressed={theme === 'light'} title={theme === 'dark' ? 'Chuyển sang giao diện sáng' : 'Chuyển sang giao diện tối'}>{theme === 'dark' ? <Sun size={16} aria-hidden="true" /> : <Moon size={16} aria-hidden="true" />}</button>
@@ -279,26 +376,36 @@ export function AdminWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUse
 
         <div className="community-admin-content moderator-admin-content">
           <div className="community-admin-heading moderator-admin-heading">
-            <div><span>COMMUNITY ADMIN</span><h1>Quản lý Moderator</h1><p>Tạo tài khoản, phân công Page và theo dõi phạm vi phụ trách.</p></div>
+            <div><span>COMMUNITY ADMIN</span><h1>{activeSection === 'pages' ? 'Quản lý Page' : 'Quản lý Moderator'}</h1><p>{activeSection === 'pages' ? 'Tạo Page, cập nhật quyền truy cập và quy tắc cộng đồng.' : 'Tạo tài khoản, phân công Page và theo dõi phạm vi phụ trách.'}</p></div>
             <div className="moderator-admin-heading-actions">
-              <button type="button" className="moderator-admin-secondary" aria-expanded={showAssignment} aria-controls="moderator-assignment-panel" onClick={() => showAssignment ? setShowAssignment(false) : openAssignment()} disabled={pages.length === 0 || moderators.length === 0}>
-                <Users size={15} aria-hidden="true" />{showAssignment ? 'Đóng phân công' : 'Phân công có sẵn'}
-              </button>
-              <button type="button" className="community-admin-primary" aria-expanded={showCreateModerator} aria-controls="create-moderator-panel" onClick={() => setShowCreateModerator((open) => !open)}>
-                <UserPlus size={15} aria-hidden="true" />{showCreateModerator ? 'Đóng biểu mẫu' : 'Tạo Moderator'}
-              </button>
+              {activeSection === 'pages' ? <button type="button" className="community-admin-primary" aria-expanded={showCreatePage} aria-controls="create-page-panel" onClick={() => setShowCreatePage((open) => !open)}>
+                <Plus size={15} aria-hidden="true" />{showCreatePage ? 'Đóng biểu mẫu' : 'Tạo Page'}
+              </button> : <>
+                <button type="button" className="moderator-admin-secondary" aria-expanded={showAssignment} aria-controls="moderator-assignment-panel" onClick={() => showAssignment ? setShowAssignment(false) : openAssignment()} disabled={pages.length === 0 || moderators.length === 0}>
+                  <Users size={15} aria-hidden="true" />{showAssignment ? 'Đóng phân công' : 'Phân công có sẵn'}
+                </button>
+                <button type="button" className="community-admin-primary" aria-expanded={showCreateModerator} aria-controls="create-moderator-panel" onClick={() => setShowCreateModerator((open) => !open)}>
+                  <UserPlus size={15} aria-hidden="true" />{showCreateModerator ? 'Đóng biểu mẫu' : 'Tạo Moderator'}
+                </button>
+              </>}
             </div>
           </div>
 
-          <div className="moderator-admin-summary" aria-label="Tổng quan Moderator và Page">
-            <div><strong>{moderators.length}</strong><span>Tài khoản Moderator</span></div>
-            <div><strong>{activeAssignmentCount}</strong><span>Phân công đang hoạt động</span></div>
-            <div><strong>{pages.length}</strong><span>Page có thể phân công</span></div>
+          <div className="moderator-admin-summary" aria-label={activeSection === 'pages' ? 'Tổng quan Page' : 'Tổng quan Moderator'}>
+            {activeSection === 'pages' ? <>
+              <div><strong>{pages.length}</strong><span>Page đang quản lý</span></div>
+              <div><strong>{moderatorManagedPageCount}</strong><span>Page có Moderator</span></div>
+              <div><strong>{pages.filter((page) => page.access_mode === 'locked').length}</strong><span>Page cần duyệt Author</span></div>
+            </> : <>
+              <div><strong>{moderators.length}</strong><span>Tài khoản Moderator</span></div>
+              <div><strong>{activeAssignmentCount}</strong><span>Phân công đang hoạt động</span></div>
+              <div><strong>{pages.length}</strong><span>Page có thể phân công</span></div>
+            </>}
           </div>
 
           <div className="moderator-admin-responsibility">
             <ShieldCheck size={17} aria-hidden="true" />
-            <p><strong>Phạm vi công việc</strong> Page được đồng bộ từ pipeline. Moderator xử lý bình luận và quản lý Author trong các Page được giao.</p>
+            <p><strong>Phân vai quản lý</strong> Admin quản lý Page và tài khoản Moderator. Moderator xử lý comment và Author trong các Page được giao.</p>
           </div>
 
           {notice && <div className="community-admin-notice moderator-admin-notice" role="status"><span>{notice}</span><button type="button" onClick={() => setNotice('')} aria-label="Đóng thông báo"><X size={14} aria-hidden="true" /></button></div>}
@@ -308,6 +415,56 @@ export function AdminWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUse
             <button type="button" onClick={() => setTemporaryCredential(null)} aria-label="Ẩn thông tin đăng nhập"><Check size={16} aria-hidden="true" /></button>
           </section>}
 
+          {activeSection === 'pages' && <>
+            {showCreatePage && <section className="community-admin-panel moderator-admin-panel admin-page-create" id="create-page-panel" aria-labelledby="create-page-title">
+              <header className="moderator-admin-panel-heading"><div><h2 id="create-page-title">Tạo Page mới</h2><p>Tạo không gian cộng đồng, sau đó phân công Moderator phụ trách.</p></div><button type="button" onClick={() => setShowCreatePage(false)} aria-label="Đóng biểu mẫu"><X size={16} aria-hidden="true" /></button></header>
+              <form className="admin-page-form" onSubmit={(event) => void createPage(event)}>
+                <label>Tên Page<input value={pageName} onChange={(event) => setPageName(event.target.value)} required minLength={2} maxLength={100} placeholder="Ví dụ: SafeSpace Cộng đồng" /></label>
+                <label>Nền tảng<select value={platform} onChange={(event) => setPlatform(event.target.value)}>{Object.entries(PLATFORM_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+                <label className="admin-page-form-wide">Video ID / URL YouTube{platform === 'youtube' ? ' · bắt buộc' : ' (nếu có)'}<input value={externalId} onChange={(event) => setExternalId(event.target.value)} maxLength={300} required={platform === 'youtube'} placeholder="Ví dụ: dQw4w9WgXcQ hoặc link video" /></label>
+                <label>Quyền tham gia của Author<select value={accessMode} onChange={(event) => setAccessMode(event.target.value as 'open' | 'locked')}><option value="open">Mở · Author tự tham gia</option><option value="locked">Khóa · Admin duyệt yêu cầu</option></select></label>
+                <label>Moderator chính<select value={newPagePrimaryModeratorId} onChange={(event) => setNewPagePrimaryModeratorId(event.target.value)}><option value="">Chưa chọn · phân công sau</option>{moderators.map((account) => <option key={account.user_id} value={account.user_id}>{account.display_name}</option>)}</select><small>Có thể phân công Moderator sau khi tạo Page.</small></label>
+                <label className="admin-page-form-wide">Quy tắc cộng đồng (không bắt buộc)<textarea value={newPolicyText} onChange={(event) => setNewPolicyText(event.target.value)} maxLength={10000} rows={3} placeholder="Ghi quy tắc để Moderator tham khảo…" /></label>
+                <button type="submit" disabled={creatingPage}><Plus size={15} aria-hidden="true" />{creatingPage ? 'Đang tạo…' : 'Tạo Page'}</button>
+              </form>
+            </section>}
+
+            <section className="community-admin-panel moderator-admin-panel admin-page-directory" aria-labelledby="admin-page-directory-title">
+              <header className="moderator-admin-directory-heading">
+                <div><h2 id="admin-page-directory-title">Page đang quản lý</h2><p>{filteredPages.length} / {pages.length} Page</p></div>
+                <label className="moderator-admin-search"><Search size={15} aria-hidden="true" /><input type="search" value={pageSearch} onChange={(event) => setPageSearch(event.target.value)} aria-label="Tìm Page" placeholder="Tìm tên Page, nền tảng hoặc ID…" /></label>
+              </header>
+              {loading ? <div className="moderator-admin-empty" role="status">Đang tải Page…</div>
+                : filteredPages.length === 0 ? <div className="moderator-admin-empty"><Globe2 size={22} aria-hidden="true" /><strong>{pages.length === 0 ? 'Chưa có Page' : 'Không tìm thấy Page phù hợp'}</strong><span>{pages.length === 0 ? 'Tạo Page để bắt đầu quản lý cộng đồng và phân công Moderator.' : 'Thử từ khóa khác hoặc xóa nội dung tìm kiếm.'}</span>{pages.length === 0 && <button type="button" className="moderator-admin-secondary" onClick={() => setShowCreatePage(true)}>Tạo Page</button>}</div>
+                  : <div className="admin-page-list">{filteredPages.map((page) => {
+                    const expanded = expandedPageId === page.page_id;
+                    const moderatorMembers = page.members?.filter((member) => member.role === 'moderator') ?? [];
+                    const activeModerators = moderatorMembers.filter((member) => member.status === 'active');
+                    const draft = pageDrafts[page.page_id] ?? { name: page.name, external_id: page.external_id ?? '', access_mode: page.access_mode ?? 'open', policy_text: page.policy_text ?? '' };
+                    return <article className={`admin-page-card${expanded ? ' is-expanded' : ''}`} key={page.page_id}>
+                      <div className="admin-page-card-head">
+                        <span className={`admin-page-icon ${page.platform}`}><Globe2 size={17} aria-hidden="true" /></span>
+                        <span className="admin-page-card-title"><strong>{page.name}</strong><small>{PLATFORM_LABELS[page.platform] || page.platform}{page.external_id ? ` · ${page.external_id}` : ''}</small></span>
+                        <span className={`admin-page-access ${page.access_mode === 'locked' ? 'is-locked' : ''}`}><i aria-hidden="true" />{page.access_mode === 'locked' ? 'Cần duyệt' : 'Mở'}</span>
+                        <span className="admin-page-mod-count">{activeModerators.length} Moderator</span>
+                        <button type="button" className="admin-page-expand" aria-expanded={expanded} onClick={() => setExpandedPageId(expanded ? null : page.page_id)}>{expanded ? 'Thu gọn' : 'Quản lý Page'}<ChevronDown size={15} aria-hidden="true" /></button>
+                      </div>
+                      {expanded && <div className="admin-page-editor">
+                        <div className="admin-page-editor-summary"><span><strong>{moderatorMembers.length}</strong> Moderator được phân công</span><span><strong>{page.platform === 'youtube' ? 'YouTube' : 'SafeSpace'}</strong> nguồn nội dung</span></div>
+                        <div className="admin-page-form admin-page-settings-form">
+                          <label>Tên Page<input value={draft.name} onChange={(event) => setPageDrafts((current) => ({ ...current, [page.page_id]: { ...draft, name: event.target.value } }))} maxLength={100} required /></label>
+                          {page.platform === 'youtube' && <label>Video ID / URL YouTube<input value={draft.external_id} onChange={(event) => setPageDrafts((current) => ({ ...current, [page.page_id]: { ...draft, external_id: event.target.value } }))} maxLength={300} required /></label>}
+                          <label>Quyền tham gia<select value={draft.access_mode} onChange={(event) => setPageDrafts((current) => ({ ...current, [page.page_id]: { ...draft, access_mode: event.target.value as 'open' | 'locked' } }))}><option value="open">Mở · Author tự tham gia</option><option value="locked">Khóa · Admin duyệt yêu cầu</option></select></label>
+                          <label className="admin-page-form-wide">Quy tắc cộng đồng<textarea value={draft.policy_text} onChange={(event) => setPageDrafts((current) => ({ ...current, [page.page_id]: { ...draft, policy_text: event.target.value } }))} maxLength={10000} rows={3} placeholder="Quy tắc để Moderator tham khảo…" /></label>
+                        </div>
+                        <div className="admin-page-editor-actions"><button type="button" className="community-admin-primary" onClick={() => void savePage(page)} disabled={savingPageId === page.page_id}>{savingPageId === page.page_id ? 'Đang lưu…' : 'Lưu thay đổi'}</button></div>
+                      </div>}
+                    </article>;
+                  })}</div>}
+            </section>
+          </>}
+
+          {activeSection === 'moderators' && <>
           {showCreateModerator && <section className="community-admin-panel moderator-admin-panel" id="create-moderator-panel" aria-labelledby="create-moderator-title">
             <header className="moderator-admin-panel-heading"><div><h2 id="create-moderator-title">Tạo tài khoản Moderator</h2><p>Mật khẩu ban đầu là 123456; Moderator sẽ đổi mật khẩu ở lần đăng nhập đầu tiên.</p></div><button type="button" onClick={() => setShowCreateModerator(false)} aria-label="Đóng biểu mẫu"><X size={16} aria-hidden="true" /></button></header>
             {pages.length === 0 ? <div className="moderator-admin-empty-note"><AlertTriangle size={16} aria-hidden="true" /><span>Chưa có Page trong phạm vi phân công. Hãy đồng bộ Page từ pipeline trước.</span></div> : <form className="moderator-admin-form" onSubmit={(event) => void createModerator(event)}>
@@ -367,6 +524,7 @@ export function AdminWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUse
           </section>
 
           <p className="moderator-admin-footer-note"><ShieldCheck size={14} aria-hidden="true" /> Moderator chỉ quản lý comment và Author trong Page được phân công.</p>
+          </>}
         </div>
       </main>
     </div>
