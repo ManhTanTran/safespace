@@ -1,69 +1,193 @@
 import { useEffect, useState, type FormEvent } from 'react';
+import { FileText, MessageCircle, RefreshCw, Send } from 'lucide-react';
 import { apiFetch } from './AuthWorkspace';
 
-type PagePost = { post_id: string; author_name: string; body: string; created_at: string };
+export type PagePost = {
+  post_id: string;
+  page_id?: string;
+  author_id?: string;
+  author_name: string;
+  title?: string;
+  body: string;
+  created_at: string;
+  comment_count?: number;
+};
+
+export function postDisplayTitle(post: { title?: string | null; body?: string | null }): string {
+  const cleanTitle = (post.title ?? '').trim();
+  if (cleanTitle) return cleanTitle;
+  const firstLine = (post.body ?? '')
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .find(Boolean);
+  if (!firstLine) return 'Bài viết chưa có tiêu đề';
+  return firstLine.length > 90 ? `${firstLine.slice(0, 89)}…` : firstLine;
+}
+
+export function postPreviewText(body: string, maxLength = 220): string {
+  const normalized = (body ?? '').replace(/\s+/g, ' ').trim();
+  if (normalized.length <= maxLength) return normalized;
+  return `${normalized.slice(0, maxLength - 1)}…`;
+}
 
 type PagePostsProps = {
   pageId: string;
   canPublish?: boolean;
   id?: string;
-  variant?: 'full' | 'discussion-context';
   pageName?: string;
+  roleLabel?: string;
 };
 
-export function PagePosts({ pageId, canPublish = false, id, variant = 'full', pageName }: PagePostsProps) {
+export function PagePosts({
+  pageId,
+  canPublish = false,
+  id,
+  pageName,
+  roleLabel = 'Quản lý Page',
+}: PagePostsProps) {
   const [posts, setPosts] = useState<PagePost[]>([]);
+  const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
+  const [loading, setLoading] = useState(true);
   const [message, setMessage] = useState('');
+  const [error, setError] = useState('');
   const [sending, setSending] = useState(false);
+  const [reloadTick, setReloadTick] = useState(0);
 
   useEffect(() => {
     let active = true;
-    setPosts([]);
-    setMessage('Đang tải bài viết…');
+    setLoading(true);
+    setError('');
+    setMessage('');
     apiFetch(`/api/pages/${encodeURIComponent(pageId)}/posts`)
       .then(async (response) => {
-        if (!response.ok) throw new Error();
-        const payload = await response.json();
-        if (active) { setPosts(Array.isArray(payload.items) ? payload.items : []); setMessage(''); }
-      }).catch(() => { if (active) setMessage('Chưa tải được bài viết. Hãy kiểm tra backend.'); });
+        const payload = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(payload.message || 'Chưa tải được bài viết.');
+        if (active) {
+          setPosts(Array.isArray(payload.items) ? payload.items : []);
+        }
+      })
+      .catch((caught) => {
+        if (active) {
+          setPosts([]);
+          setError(caught instanceof Error ? caught.message : 'Chưa tải được bài viết. Hãy kiểm tra backend.');
+        }
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
     return () => { active = false; };
-  }, [pageId]);
+  }, [pageId, reloadTick]);
 
   async function publish(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!body.trim() || sending) return;
+    const cleanTitle = title.trim();
+    const cleanBody = body.trim();
+    if (!cleanTitle || !cleanBody || sending) return;
     setSending(true);
+    setError('');
+    setMessage('');
     try {
-      const response = await apiFetch(`/api/pages/${encodeURIComponent(pageId)}/posts`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ body }) });
-      const payload = await response.json();
+      const response = await apiFetch(`/api/pages/${encodeURIComponent(pageId)}/posts`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title: cleanTitle, body: cleanBody }),
+      });
+      const payload = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(payload.message || 'Chưa đăng được bài viết.');
-      setPosts((current) => [payload.post, ...current]);
-      setBody(''); setMessage('Đã đăng bài viết.');
-    } catch (error) { setMessage(error instanceof Error ? error.message : 'Chưa đăng được bài viết.'); }
-    finally { setSending(false); }
+      setPosts((current) => [payload.post as PagePost, ...current]);
+      setTitle('');
+      setBody('');
+      setMessage('Đã đăng bài viết mới. Author đã tham gia Page có thể chọn bài viết này để bình luận.');
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Chưa đăng được bài viết.');
+    } finally {
+      setSending(false);
+    }
   }
 
-  if (variant === 'discussion-context') {
-    const latestPost = posts[0];
-    return <section className="author-post-context" aria-label="Bài viết mới nhất của Page">
-      <div className="author-post-context-heading">
-        <div><span>BÀI VIẾT MỚI NHẤT</span><h3>Nội dung bài viết</h3><p>Ngữ cảnh từ bài đăng gần nhất trên {pageName || 'Page'}.</p></div>
+  return (
+    <section className="author-comments page-posts" id={id} aria-label={`Bài viết của ${pageName || 'Page Website'}`}>
+      <div className="author-section-title">
+        <div>
+          <h2>Bài viết trên {pageName || 'Page Website'}</h2>
+          <p>Admin và Moderator đăng bài tại đây; Author sẽ chọn bài viết để tham gia bình luận.</p>
+        </div>
+        <button
+          type="button"
+          className="author-refresh"
+          onClick={() => setReloadTick((value) => value + 1)}
+          disabled={loading}
+        >
+          <RefreshCw size={14} aria-hidden="true" /> Làm mới
+        </button>
       </div>
-      {message && <p className="author-post-context-message" role="status">{message}</p>}
-      {!message && !latestPost && <p className="author-post-context-message">Page chưa có bài viết để hiển thị.</p>}
-      {!message && latestPost && <article className="author-post-context-card">
-        <div className="author-comment-meta"><strong>{latestPost.author_name} · Quản lý Page</strong><time dateTime={latestPost.created_at}>{new Date(latestPost.created_at).toLocaleString('vi-VN')}</time></div>
-        <p className="author-comment-body page-post-body">{latestPost.body}</p>
-      </article>}
-    </section>;
-  }
 
-  return <section className="author-comments page-posts" id={id} aria-label="Bài viết của Page">
-    <div className="author-section-title"><div><h2>Bài viết của Page</h2><p>Nội dung do người quản lý Page đăng.</p></div></div>
-    {canPublish && <form className="page-post-form" onSubmit={(event) => void publish(event)}><label htmlFor={`page-post-${pageId}`}>Nội dung bài viết</label><textarea id={`page-post-${pageId}`} value={body} onChange={(event) => setBody(event.target.value)} maxLength={5000} rows={3} required placeholder="Viết nội dung cho Page…" /><button type="submit" disabled={sending || !body.trim()}>{sending ? 'Đang đăng…' : 'Đăng bài'}</button></form>}
-    {message && <p className="page-post-message" role="status">{message}</p>}
-    {!message && posts.length === 0 && <p className="page-post-message">Page chưa có bài viết.</p>}
-    <div className="author-comment-list">{posts.map((post) => <article className="author-comment-card" key={post.post_id}><div className="author-comment-meta"><strong>{post.author_name} · Quản lý Page</strong><time dateTime={post.created_at}>{new Date(post.created_at).toLocaleString('vi-VN')}</time></div><p className="author-comment-body page-post-body">{post.body}</p></article>)}</div>
-  </section>;
+      {canPublish && (
+        <form className="page-post-form" onSubmit={(event) => void publish(event)}>
+          <div className="page-post-field">
+            <label htmlFor={`page-post-title-${pageId}`}>Tiêu đề bài viết</label>
+            <input
+              id={`page-post-title-${pageId}`}
+              type="text"
+              value={title}
+              onChange={(event) => setTitle(event.target.value)}
+              maxLength={200}
+              required
+              placeholder="Ví dụ: Chủ đề thảo luận tuần này về an toàn số…"
+            />
+          </div>
+          <div className="page-post-field">
+            <label htmlFor={`page-post-body-${pageId}`}>Nội dung bài viết</label>
+            <textarea
+              id={`page-post-body-${pageId}`}
+              value={body}
+              onChange={(event) => setBody(event.target.value)}
+              maxLength={5000}
+              rows={4}
+              required
+              placeholder="Viết nội dung bài viết cho cộng đồng thảo luận…"
+            />
+          </div>
+          <div className="page-post-form-footer">
+            <span>{body.length}/5000 ký tự · Đăng với tư cách {roleLabel}</span>
+            <button type="submit" disabled={sending || !title.trim() || !body.trim()}>
+              <Send size={14} aria-hidden="true" /> {sending ? 'Đang đăng…' : 'Đăng bài viết'}
+            </button>
+          </div>
+        </form>
+      )}
+
+      {message && <p className="page-post-feedback is-success" role="status">{message}</p>}
+      {error && <p className="page-post-feedback is-error" role="alert">{error}</p>}
+
+      {loading ? (
+        <p className="page-post-message" role="status">Đang tải danh sách bài viết…</p>
+      ) : posts.length === 0 ? (
+        <div className="page-post-empty">
+          <FileText size={20} aria-hidden="true" />
+          <strong>Page Website này chưa có bài viết nào</strong>
+          <span>Hãy đăng bài viết đầu tiên để Author có thể chọn bài viết và gửi bình luận.</span>
+        </div>
+      ) : (
+        <div className="author-comment-list page-post-list">
+          {posts.map((post) => (
+            <article className="author-comment-card page-post-card" key={post.post_id}>
+              <div className="author-comment-meta">
+                <strong>{post.author_name} · Quản lý Page</strong>
+                <div className="page-post-meta-right">
+                  <span className="page-post-comment-count">
+                    <MessageCircle size={13} aria-hidden="true" /> {post.comment_count ?? 0} bình luận
+                  </span>
+                  <time dateTime={post.created_at}>{new Date(post.created_at).toLocaleString('vi-VN')}</time>
+                </div>
+              </div>
+              <h3 className="page-post-title">{postDisplayTitle(post)}</h3>
+              <p className="author-comment-body page-post-body">{post.body}</p>
+            </article>
+          ))}
+        </div>
+      )}
+    </section>
+  );
 }

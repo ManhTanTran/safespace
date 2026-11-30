@@ -11,16 +11,10 @@ from .auth import AUTH
 
 SAMPLE_POSTS = {
     "page-community-demo": (
-        "BÀI VIẾT MẪU · Chào mừng đến với SafeSpace Cộng đồng!\n\n"
-        "Đây là nơi mọi người chia sẻ trải nghiệm về an toàn số, đặt câu hỏi và cùng nhau trao đổi. "
+        "Chào mừng đến với SafeSpace Cộng đồng!",
+        "BÀI VIẾT MẪU · Đây là nơi mọi người chia sẻ trải nghiệm về an toàn số, đặt câu hỏi và cùng nhau trao đổi. "
         "Hãy tôn trọng nhau, giữ kín thông tin cá nhân và báo cáo nội dung khiến bạn lo ngại.\n\n"
-        "Bạn muốn cùng cộng đồng thảo luận chủ đề nào đầu tiên?"
-    ),
-    "page-youtube-demo": (
-        "BÀI VIẾT MẪU · Video mới trong tuần đã lên sóng!\n\n"
-        "Video lần này chia sẻ cách nhận biết đường dẫn lừa đảo và bảo vệ tài khoản. "
-        "Sau khi xem, bạn thấy dấu hiệu nào dễ bị bỏ qua nhất?\n\n"
-        "Hãy chia sẻ góc nhìn lịch sự; đừng đăng mật khẩu, mã xác minh hoặc thông tin riêng tư trong bình luận."
+        "Bạn muốn cùng cộng đồng thảo luận chủ đề nào đầu tiên?",
     ),
 }
 
@@ -38,14 +32,25 @@ def seed_demo_posts() -> tuple[list[str], list[str]]:
                 page_id TEXT NOT NULL,
                 author_id TEXT NOT NULL,
                 author_name TEXT NOT NULL,
+                title TEXT NOT NULL DEFAULT '',
                 body TEXT NOT NULL,
                 created_at TEXT NOT NULL
             )
             """
         )
-        pages = conn.execute("SELECT page_id, name FROM pages ORDER BY name").fetchall()
+        post_columns = {
+            row["name"] for row in conn.execute("PRAGMA table_info(page_posts)").fetchall()
+        }
+        if "title" not in post_columns:
+            conn.execute("ALTER TABLE page_posts ADD COLUMN title TEXT NOT NULL DEFAULT ''")
+        pages = conn.execute(
+            "SELECT page_id, name, platform FROM pages ORDER BY name"
+        ).fetchall()
         for page in pages:
             page_id = str(page["page_id"])
+            if str(page["platform"]) != "web":
+                skipped.append(f"{page['name']} (chỉ tạo bài viết cho Page Website)")
+                continue
             if conn.execute("SELECT 1 FROM page_posts WHERE page_id = ? LIMIT 1", (page_id,)).fetchone():
                 skipped.append(f"{page['name']} (đã có bài viết)")
                 continue
@@ -65,22 +70,25 @@ def seed_demo_posts() -> tuple[list[str], list[str]]:
                 skipped.append(f"{page['name']} (chưa có Community Admin đang hoạt động)")
                 continue
 
-            body = SAMPLE_POSTS.get(
+            title, body = SAMPLE_POSTS.get(
                 page_id,
-                f"BÀI VIẾT MẪU · Chào mừng bạn đến với {page['name']}!\n\n"
-                "Đây là nội dung minh họa để xem bài viết trong khu vực Thảo luận và Bình luận của tôi. "
-                "Hãy cùng trao đổi một cách tôn trọng và an toàn.",
+                (
+                    f"Chào mừng bạn đến với {page['name']}!",
+                    "BÀI VIẾT MẪU · Đây là nội dung minh họa để xem bài viết và gửi bình luận theo bài viết. "
+                    "Hãy cùng trao đổi một cách tôn trọng và an toàn.",
+                ),
             )
             conn.execute(
                 """
-                INSERT INTO page_posts (post_id, page_id, author_id, author_name, body, created_at)
-                VALUES (?, ?, ?, ?, ?, ?)
+                INSERT INTO page_posts (post_id, page_id, author_id, author_name, title, body, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     f"post-demo-{uuid.uuid4().hex}",
                     page_id,
                     str(admin["user_id"]),
                     str(admin["display_name"]),
+                    title,
                     body,
                     datetime.now(timezone.utc).isoformat(),
                 ),

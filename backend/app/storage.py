@@ -75,6 +75,7 @@ class SafeSpaceStore:
                     idempotency_key TEXT UNIQUE NOT NULL,
                     payload_hash TEXT NOT NULL,
                     page_id TEXT NOT NULL DEFAULT 'page-youtube-demo',
+                    post_id TEXT,
                     video_id TEXT NOT NULL,
                     source TEXT NOT NULL,
                     author TEXT NOT NULL,
@@ -110,7 +111,7 @@ class SafeSpaceStore:
                 );
                 CREATE TABLE IF NOT EXISTS page_posts (
                     post_id TEXT PRIMARY KEY, page_id TEXT NOT NULL, author_id TEXT NOT NULL,
-                    author_name TEXT NOT NULL, body TEXT NOT NULL, created_at TEXT NOT NULL
+                    author_name TEXT NOT NULL, title TEXT NOT NULL DEFAULT '', body TEXT NOT NULL, created_at TEXT NOT NULL
                 );
 
                 CREATE TABLE IF NOT EXISTS moderation_cases (
@@ -163,6 +164,7 @@ class SafeSpaceStore:
             }
             migrations = {
                 "page_id": "TEXT NOT NULL DEFAULT 'page-youtube-demo'",
+                "post_id": "TEXT",
                 "author_user_id": "TEXT",
                 "llm_status": "TEXT NOT NULL DEFAULT 'NOT_REQUESTED'",
                 "llm_labels_json": "TEXT",
@@ -189,6 +191,13 @@ class SafeSpaceStore:
             )
             conn.execute("CREATE INDEX IF NOT EXISTS idx_comments_author_user_id ON comments(author_user_id)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_comments_page_created ON comments(page_id, created_at)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_comments_post_created ON comments(post_id, created_at)")
+            post_columns = {
+                row["name"] for row in conn.execute("PRAGMA table_info(page_posts)").fetchall()
+            }
+            if "title" not in post_columns:
+                conn.execute("ALTER TABLE page_posts ADD COLUMN title TEXT NOT NULL DEFAULT ''")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_page_posts_page_created ON page_posts(page_id, created_at)")
             case_columns = {
                 row["name"] for row in conn.execute("PRAGMA table_info(moderation_cases)").fetchall()
             }
@@ -266,6 +275,7 @@ class SafeSpaceStore:
         source: str = "YouTube Video",
         video_id: str = "unknown",
         page_id: str = "page-youtube-demo",
+        post_id: str | None = None,
         time_label: str = "Recently",
         external_comment_id: str | None = None,
     ) -> tuple[int, dict[str, Any], bool]:
@@ -275,6 +285,7 @@ class SafeSpaceStore:
         kept out of the request thread so collection can continue while the model works.
         """
         clean_body = (body or "").strip()
+        clean_post_id = (post_id or "").strip() or None
         payload_hash = hashlib.sha256(clean_body.encode("utf-8")).hexdigest()
 
         with self._lock, self._connect() as conn:
@@ -293,7 +304,7 @@ class SafeSpaceStore:
                         },
                         False,
                     )
-                if existing["payload_hash"] != payload_hash:
+                if existing["payload_hash"] != payload_hash or (existing["post_id"] or None) != clean_post_id:
                     return (
                         409,
                         {
@@ -307,6 +318,7 @@ class SafeSpaceStore:
                     status_code,
                     {
                         "comment_id": existing["comment_id"],
+                        "post_id": existing["post_id"],
                         "content_status": existing["content_status"],
                         "analysis_status": existing["analysis_status"],
                         "content_version": existing["content_version"],
@@ -355,18 +367,19 @@ class SafeSpaceStore:
             conn.execute(
                 """
                 INSERT INTO comments (
-                    comment_id, idempotency_key, payload_hash, page_id, video_id, source,
+                    comment_id, idempotency_key, payload_hash, page_id, post_id, video_id, source,
                     author, author_user_id, initials, published_time, body, content_status,
                     analysis_status, content_version, routing_reason, release_id,
                     score_source, scores_json, flagged_labels_json,
                     llm_status, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     comment_id,
                     idempotency_key,
                     payload_hash,
                     page_id or "page-youtube-demo",
+                    clean_post_id,
                     video_id or "unknown",
                     source or "YouTube Video",
                     author or "YouTube User",
@@ -391,6 +404,7 @@ class SafeSpaceStore:
             202,
             {
                 "comment_id": comment_id,
+                "post_id": clean_post_id,
                 "content_status": "PENDING",
                 "analysis_status": "PENDING",
                 "content_version": 1,
@@ -865,7 +879,7 @@ class SafeSpaceStore:
             rows = conn.execute(
                 f"""
                 SELECT
-                    c.comment_id, c.page_id, c.video_id, c.source, c.author, c.initials,
+                    c.comment_id, c.page_id, c.post_id, c.video_id, c.source, c.author, c.initials,
                     c.published_time, c.body, c.created_at,
                     c.content_status, c.analysis_status, c.routing_reason,
                     c.release_id, c.score_source, c.scores_json, c.flagged_labels_json,
@@ -876,9 +890,11 @@ class SafeSpaceStore:
                     c.llm_error_code, c.llm_attempts, c.llm_generation_id, c.llm_provider,
                     c.llm_model, c.llm_finish_reason, c.llm_prompt_tokens, c.llm_completion_tokens,
                     mc.case_id, mc.priority, mc.review_status, mc.ui_status,
-                    mc.decision, mc.reason AS moderator_reason, mc.updated_at AS case_updated_at
+                    mc.decision, mc.reason AS moderator_reason, mc.updated_at AS case_updated_at,
+                    pp.title AS post_title
                 FROM comments c
                 LEFT JOIN moderation_cases mc ON mc.comment_id = c.comment_id
+                LEFT JOIN page_posts pp ON pp.post_id = c.post_id
                 {page_clause}
                 ORDER BY {order_by}
                 LIMIT ?
@@ -890,6 +906,8 @@ class SafeSpaceStore:
             {
                 "comment_id": row["comment_id"],
                 "page_id": row["page_id"],
+                "post_id": row["post_id"],
+                "post_title": row["post_title"],
                 "video_id": row["video_id"],
                 "source": row["source"],
                 "author": row["author"],
@@ -937,7 +955,7 @@ class SafeSpaceStore:
             rows = conn.execute(
                 """
                 SELECT
-                    c.comment_id, c.page_id, c.video_id, c.source, c.author, c.body, c.created_at,
+                    c.comment_id, c.page_id, c.post_id, c.video_id, c.source, c.author, c.body, c.created_at,
                     c.content_status, c.analysis_status, c.routing_reason,
                     c.score_source, c.release_id, c.flagged_labels_json,
                     c.llm_status, c.llm_labels_json, c.llm_reason,
@@ -945,11 +963,13 @@ class SafeSpaceStore:
                     c.llm_policy_references_json,
                     mc.review_status, mc.decision, mc.decision_explanation, mc.reason AS moderator_reason,
                     mc.updated_at AS reviewed_at,
+                    pp.title AS post_title, pp.body AS post_body,
                     (SELECT a.appeal_id FROM moderation_appeals a WHERE a.comment_id = c.comment_id ORDER BY a.created_at DESC LIMIT 1) AS appeal_id,
                     (SELECT a.status FROM moderation_appeals a WHERE a.comment_id = c.comment_id ORDER BY a.created_at DESC LIMIT 1) AS appeal_status,
                     (SELECT a.outcome FROM moderation_appeals a WHERE a.comment_id = c.comment_id ORDER BY a.created_at DESC LIMIT 1) AS appeal_outcome
                 FROM comments c
                 LEFT JOIN moderation_cases mc ON mc.comment_id = c.comment_id
+                LEFT JOIN page_posts pp ON pp.post_id = c.post_id
                 WHERE c.author_user_id = ?
                 ORDER BY c.created_at DESC
                 """,
@@ -985,6 +1005,9 @@ class SafeSpaceStore:
                 {
                     "comment_id": row["comment_id"],
                     "page_id": row["page_id"],
+                    "post_id": row["post_id"],
+                    "post_title": row["post_title"],
+                    "post_body": row["post_body"],
                     "video_id": row["video_id"],
                     "source": row["source"],
                     "author": row["author"],
@@ -1018,32 +1041,116 @@ class SafeSpaceStore:
 
     def list_page_posts(self, page_id: str) -> list[dict[str, Any]]:
         with self._lock, self._connect() as conn:
-            rows = conn.execute("SELECT post_id, page_id, author_name, body, created_at FROM page_posts WHERE page_id = ? ORDER BY created_at DESC LIMIT 100", (page_id,)).fetchall()
-        return [dict(row) for row in rows]
-
-    def create_page_post(self, page_id: str, author_id: str, author_name: str, body: str) -> dict[str, Any]:
-        post = {"post_id": f"post-{uuid.uuid4().hex}", "page_id": page_id, "author_name": author_name, "body": body.strip(), "created_at": _utc_now()}
-        with self._lock, self._connect() as conn:
-            conn.execute("INSERT INTO page_posts (post_id, page_id, author_id, author_name, body, created_at) VALUES (?, ?, ?, ?, ?, ?)", (post["post_id"], page_id, author_id, author_name, post["body"], post["created_at"]))
-        return post
-
-    def list_author_page_comments(self, page_id: str, limit: int | None = 100) -> list[dict[str, Any]]:
-        """Return visible comments for an Author's accessible Page feed."""
-        safe_limit = max(1, min(int(limit), 1000)) if limit is not None else -1
-        with self._lock, self._connect() as conn:
             rows = conn.execute(
                 """
-                SELECT comment_id, author, initials, body, source, created_at, published_time
-                FROM comments
-                WHERE page_id = ? AND (content_status = 'PUBLISHED' OR (author_user_id IS NOT NULL AND content_status IN ('PENDING', 'HELD')))
-                ORDER BY created_at DESC, comment_id DESC
-                LIMIT ?
+                SELECT
+                    p.post_id, p.page_id, p.author_id, p.author_name, p.title, p.body, p.created_at,
+                    (
+                        SELECT COUNT(*)
+                        FROM comments c
+                        WHERE c.post_id = p.post_id
+                          AND (c.content_status = 'PUBLISHED' OR (c.author_user_id IS NOT NULL AND c.content_status IN ('PENDING', 'HELD')))
+                    ) AS comment_count
+                FROM page_posts p
+                WHERE p.page_id = ?
+                ORDER BY p.created_at DESC, p.post_id DESC
+                LIMIT 100
                 """,
-                (page_id, safe_limit),
+                (page_id,),
             ).fetchall()
         return [
             {
+                "post_id": row["post_id"],
+                "page_id": row["page_id"],
+                "author_id": row["author_id"],
+                "author_name": row["author_name"],
+                "title": row["title"] or "",
+                "body": row["body"],
+                "created_at": row["created_at"],
+                "comment_count": int(row["comment_count"] or 0),
+            }
+            for row in rows
+        ]
+
+    def get_page_post(self, page_id: str, post_id: str) -> dict[str, Any] | None:
+        clean_post_id = (post_id or "").strip()
+        if not clean_post_id:
+            return None
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                """
+                SELECT post_id, page_id, author_id, author_name, title, body, created_at
+                FROM page_posts
+                WHERE page_id = ? AND post_id = ?
+                """,
+                (page_id, clean_post_id),
+            ).fetchone()
+        if row is None:
+            return None
+        return {
+            "post_id": row["post_id"],
+            "page_id": row["page_id"],
+            "author_id": row["author_id"],
+            "author_name": row["author_name"],
+            "title": row["title"] or "",
+            "body": row["body"],
+            "created_at": row["created_at"],
+        }
+
+    def create_page_post(
+        self, page_id: str, author_id: str, author_name: str, body: str, title: str = ""
+    ) -> dict[str, Any]:
+        post = {
+            "post_id": f"post-{uuid.uuid4().hex}",
+            "page_id": page_id,
+            "author_id": author_id,
+            "author_name": author_name,
+            "title": (title or "").strip(),
+            "body": body.strip(),
+            "created_at": _utc_now(),
+            "comment_count": 0,
+        }
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                "INSERT INTO page_posts (post_id, page_id, author_id, author_name, title, body, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (post["post_id"], page_id, author_id, author_name, post["title"], post["body"], post["created_at"]),
+            )
+        return post
+
+    def list_author_page_comments(
+        self, page_id: str, limit: int | None = 100, post_id: str | None = None
+    ) -> list[dict[str, Any]]:
+        """Return visible comments for an Author's accessible Page (or specific Post) feed."""
+        safe_limit = max(1, min(int(limit), 1000)) if limit is not None else -1
+        clean_post_id = (post_id or "").strip() or None
+        with self._lock, self._connect() as conn:
+            if clean_post_id is not None:
+                rows = conn.execute(
+                    """
+                    SELECT comment_id, post_id, author, initials, body, source, created_at, published_time
+                    FROM comments
+                    WHERE page_id = ? AND post_id = ?
+                      AND (content_status = 'PUBLISHED' OR (author_user_id IS NOT NULL AND content_status IN ('PENDING', 'HELD')))
+                    ORDER BY created_at DESC, comment_id DESC
+                    LIMIT ?
+                    """,
+                    (page_id, clean_post_id, safe_limit),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    """
+                    SELECT comment_id, post_id, author, initials, body, source, created_at, published_time
+                    FROM comments
+                    WHERE page_id = ? AND (content_status = 'PUBLISHED' OR (author_user_id IS NOT NULL AND content_status IN ('PENDING', 'HELD')))
+                    ORDER BY created_at DESC, comment_id DESC
+                    LIMIT ?
+                    """,
+                    (page_id, safe_limit),
+                ).fetchall()
+        return [
+            {
                 "comment_id": row["comment_id"],
+                "post_id": row["post_id"],
                 "author": row["author"],
                 "initials": row["initials"],
                 "body": row["body"],
@@ -1275,6 +1382,9 @@ class SafeSpaceStore:
                     mc.row_version,
                     mc.updated_at,
                     c.page_id,
+                    c.post_id,
+                    pp.title AS post_title,
+                    pp.body AS post_body,
                     c.author_user_id,
                     c.video_id,
                     c.source,
@@ -1298,6 +1408,7 @@ class SafeSpaceStore:
                     c.created_at
                 FROM moderation_cases mc
                 JOIN comments c ON c.comment_id = mc.comment_id
+                LEFT JOIN page_posts pp ON pp.post_id = c.post_id
                 {page_clause}
                 ORDER BY {order_by}
                 """, params
@@ -1320,6 +1431,9 @@ class SafeSpaceStore:
                     "case_id": r["case_id"],
                     "comment_id": r["comment_id"],
                     "page_id": r["page_id"],
+                    "post_id": r["post_id"],
+                    "post_title": r["post_title"],
+                    "post_body": r["post_body"],
                     "author_user_id": r["author_user_id"],
                     "video_id": r["video_id"],
                     "author": r["author"],

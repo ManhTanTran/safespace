@@ -179,17 +179,35 @@ def test_locked_page_from_join_request_to_author_receiving_moderator_decision(ap
     request_id = page["requests"][0]["request_id"]
     status, _ = _request(base_url, "POST", f"/api/admin/pages/{page_id}/requests/{request_id}", {"decision": "approve"}, admin)
     assert status == 200
-    status, submitted = _request(base_url, "POST", "/api/author/comments", body, submission_headers)
+
+    # Website Page requires selecting an existing post before Author can comment.
+    status, missing_post = _request(base_url, "POST", "/api/author/comments", body, submission_headers)
+    assert status == 422
+    assert missing_post["code"] == "POST_REQUIRED"
+
+    status, created_post = _request(
+        base_url,
+        "POST",
+        f"/api/pages/{page_id}/posts",
+        {"title": "Bài viết kiểm tra", "body": "Nội dung bài viết để thảo luận."},
+        admin,
+    )
+    assert status == 201
+    post_id = created_post["post"]["post_id"]
+    body_with_post = {**body, "post_id": post_id}
+
+    status, submitted = _request(base_url, "POST", "/api/author/comments", body_with_post, submission_headers)
     assert status == 202
-    _, immediate_feed = _request(base_url, "GET", f"/api/author/page-comments?page_id={page_id}", headers=author)
+    assert submitted["post_id"] == post_id
+    _, immediate_feed = _request(base_url, "GET", f"/api/author/page-comments?page_id={page_id}&post_id={post_id}", headers=author)
     assert [item["comment_id"] for item in immediate_feed["items"]] == [submitted["comment_id"]]
     status, clean = _request(base_url, "POST", "/api/author/comments", {
-        "body": "Thank you for sharing this helpful explanation.", "page_id": page_id,
+        "body": "Thank you for sharing this helpful explanation.", "page_id": page_id, "post_id": post_id,
     }, {**author, "Idempotency-Key": "clean-comment"})
     assert status == 202
     assert store.process_pending_batch() == 2
     assert store.process_pending_llm_batch() == 1
-    _, pending_feed = _request(base_url, "GET", f"/api/author/page-comments?page_id={page_id}", headers=author)
+    _, pending_feed = _request(base_url, "GET", f"/api/author/page-comments?page_id={page_id}&post_id={post_id}", headers=author)
     assert submitted["comment_id"] in [item["comment_id"] for item in pending_feed["items"]]
 
     _, summary = _request(base_url, "GET", "/api/moderation/pages/summary", headers=moderator)
@@ -202,6 +220,8 @@ def test_locked_page_from_join_request_to_author_receiving_moderator_decision(ap
     _, queue = _request(base_url, "GET", queue_path, headers=moderator)
     case, = queue["items"]
     assert case["comment_id"] == submitted["comment_id"]
+    assert case["post_id"] == post_id
+    assert case["post_title"] == "Bài viết kiểm tra"
     assert case["llm_status"] == "COMPLETED"
     assert case["llm_labels"]["insult"] is True
     explanation = "Bình luận có lời xúc phạm cá nhân."
@@ -215,9 +235,11 @@ def test_locked_page_from_join_request_to_author_receiving_moderator_decision(ap
     _, owned = _request(base_url, "GET", "/api/author/comments", headers=author)
     hidden = next(item for item in owned["items"] if item["comment_id"] == submitted["comment_id"])
     assert hidden["bucket"] == "processed"
+    assert hidden["post_id"] == post_id
+    assert hidden["post_title"] == "Bài viết kiểm tra"
     assert hidden["llm_status"] == "COMPLETED"
     assert hidden["decision_explanation"] == explanation
-    _, published = _request(base_url, "GET", f"/api/author/page-comments?page_id={page_id}", headers=author)
+    _, published = _request(base_url, "GET", f"/api/author/page-comments?page_id={page_id}&post_id={post_id}", headers=author)
     assert [item["comment_id"] for item in published["items"]] == [clean["comment_id"]]
     ban_path = f"/api/moderation/cases/{case['case_id']}/ban-author"
     assert _request(base_url, "POST", ban_path, {"reason": "Vi phạm nhiều lần"}, admin)[0] == 403
@@ -229,6 +251,111 @@ def test_locked_page_from_join_request_to_author_receiving_moderator_decision(ap
     assert clean_after_ban["content_status"] == "HIDDEN"
     assert clean_after_ban["status_key"] == "HIDDEN"
     assert _request(base_url, "POST", "/api/pages", {"page_id": page_id}, author)[0] == 403
-    assert _request(base_url, "POST", "/api/author/comments", body, {**author, "Idempotency-Key": "after-ban"})[0] == 403
+    assert _request(base_url, "POST", "/api/author/comments", body_with_post, {**author, "Idempotency-Key": "after-ban"})[0] == 403
     _, listed = _request(base_url, "GET", "/api/pages", headers=author)
     assert next(item for item in listed["items"] if item["page_id"] == page_id)["author_status"] == "banned"
+
+
+def test_website_posts_permissions_and_post_scoped_author_comments(api):
+    base_url, store = api
+    admin = _account_headers("community_admin")
+    moderator = _account_headers("moderator")
+    author = _account_headers("author")
+    _, mod_identity = _request(base_url, "GET", "/api/auth/me", headers=moderator)
+    moderator_id = mod_identity["user"]["user_id"]
+
+    # Create two Website pages: one assigned to moderator, one unassigned.
+    status, web1 = _request(base_url, "POST", "/api/admin/pages", {"name": "Website 1", "platform": "web", "access_mode": "open"}, admin)
+    assert status == 201
+    web1_id = web1["page"]["page_id"]
+    status, web2 = _request(base_url, "POST", "/api/admin/pages", {"name": "Website 2", "platform": "web", "access_mode": "open"}, admin)
+    assert status == 201
+    web2_id = web2["page"]["page_id"]
+    status, _ = _request(base_url, "POST", f"/api/admin/pages/{web1_id}/members", {"user_id": moderator_id, "role": "moderator", "is_primary": True}, admin)
+    assert status == 200
+
+    # Non-website Page (YouTube) rejects post creation.
+    status, non_web = _request(base_url, "POST", "/api/pages/page-youtube-demo/posts", {"title": "YT", "body": "Not allowed"}, admin)
+    assert status == 422
+    assert non_web["code"] == "POSTS_ONLY_FOR_WEBSITE"
+
+    # Admin and assigned Moderator can publish posts on web1; Author and unassigned Moderator cannot.
+    status, post_a_resp = _request(base_url, "POST", f"/api/pages/{web1_id}/posts", {"title": "Bài viết A", "body": "Nội dung bài viết A"}, admin)
+    assert status == 201
+    post_a = post_a_resp["post"]
+    status, post_b_resp = _request(base_url, "POST", f"/api/pages/{web1_id}/posts", {"title": "Bài viết B", "body": "Nội dung bài viết B"}, moderator)
+    assert status == 201
+    post_b = post_b_resp["post"]
+    status, post_web2_resp = _request(base_url, "POST", f"/api/pages/{web2_id}/posts", {"title": "Bài viết web2", "body": "Nội dung web2"}, admin)
+    assert status == 201
+    post_web2 = post_web2_resp["post"]
+
+    assert _request(base_url, "POST", f"/api/pages/{web2_id}/posts", {"title": "No perm", "body": "Blocked"}, moderator)[0] == 403
+    assert _request(base_url, "POST", f"/api/pages/{web1_id}/posts", {"title": "Author post", "body": "Blocked"}, author)[0] == 403
+
+    # Author joins web1 and page-youtube-demo.
+    assert _request(base_url, "POST", "/api/pages", {"page_id": web1_id}, author)[0] == 200
+    assert _request(base_url, "POST", "/api/pages", {"page_id": "page-youtube-demo"}, author)[0] == 200
+
+    # Author cannot comment on web1 without post_id or with a post from web2.
+    status, no_post = _request(
+        base_url, "POST", "/api/author/comments",
+        {"body": "Thiếu bài viết", "page_id": web1_id},
+        {**author, "Idempotency-Key": "web1-no-post"},
+    )
+    assert status == 422
+    assert no_post["code"] == "POST_REQUIRED"
+    status, dash_no_post = _request(
+        base_url, "POST", "/api/comments",
+        {"body": "Thiếu bài viết qua dashboard", "page_id": web1_id, "source": "SafeSpace Dashboard"},
+        {**author, "Idempotency-Key": "web1-dash-no-post"},
+    )
+    assert status == 422
+    assert dash_no_post["code"] == "POST_REQUIRED"
+    status, wrong_post = _request(
+        base_url, "POST", "/api/author/comments",
+        {"body": "Sai bài viết", "page_id": web1_id, "post_id": post_web2["post_id"]},
+        {**author, "Idempotency-Key": "web1-wrong-post"},
+    )
+    assert status == 404
+    assert wrong_post["code"] == "POST_NOT_FOUND"
+
+    # Author comments separately on Post A and Post B; feeds stay scoped per post.
+    status, cmt_a = _request(
+        base_url, "POST", "/api/author/comments",
+        {"body": "Bình luận cho bài viết A", "page_id": web1_id, "post_id": post_a["post_id"]},
+        {**author, "Idempotency-Key": "web1-cmt-a"},
+    )
+    assert status == 202
+    status, cmt_b = _request(
+        base_url, "POST", "/api/author/comments",
+        {"body": "Bình luận cho bài viết B", "page_id": web1_id, "post_id": post_b["post_id"]},
+        {**author, "Idempotency-Key": "web1-cmt-b"},
+    )
+    assert status == 202
+
+    # Non-website Page (YouTube) still allows Author commenting without post_id.
+    status, yt_cmt = _request(
+        base_url, "POST", "/api/author/comments",
+        {"body": "Bình luận trên YouTube Page", "page_id": "page-youtube-demo"},
+        {**author, "Idempotency-Key": "yt-cmt-no-post"},
+    )
+    assert status == 202
+    assert yt_cmt["post_id"] is None
+
+    assert store.process_pending_batch() == 3
+
+    status, feed_a = _request(base_url, "GET", f"/api/author/page-comments?page_id={web1_id}&post_id={post_a['post_id']}", headers=author)
+    assert status == 200
+    assert [item["comment_id"] for item in feed_a["items"]] == [cmt_a["comment_id"]]
+
+    status, feed_b = _request(base_url, "GET", f"/api/author/page-comments?page_id={web1_id}&post_id={post_b['post_id']}", headers=author)
+    assert status == 200
+    assert [item["comment_id"] for item in feed_b["items"]] == [cmt_b["comment_id"]]
+
+    status, posts_list = _request(base_url, "GET", f"/api/pages/{web1_id}/posts", headers=author)
+    assert status == 200
+    assert posts_list["posts_enabled"] is True
+    by_id = {item["post_id"]: item for item in posts_list["items"]}
+    assert by_id[post_a["post_id"]]["comment_count"] == 1
+    assert by_id[post_b["post_id"]]["comment_count"] == 1

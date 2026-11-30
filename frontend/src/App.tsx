@@ -45,7 +45,7 @@ import { PipelineDemoPage } from './PipelineDemo';
 import { llmErrorMessage, type PipelineComment } from './PipelineLive';
 import { LlmExplanation, type LlmEvidenceItem, type LlmPolicyReference } from './LlmExplanation';
 import { PageDirectoryPreview } from './PageDirectoryPreview';
-import { PagePosts } from './PagePosts';
+import { PagePosts, postDisplayTitle } from './PagePosts';
 import { ModeratorDashboardPreview } from './ModeratorDashboardPreview';
 import { AdminDashboardPreview } from './AdminDashboardPreview';
 import { ModeratorAuthorsPage } from './ModeratorAuthorsPage';
@@ -90,6 +90,9 @@ type ReviewCase = {
   id: string;
   comment_id?: string;
   page_id?: string;
+  post_id?: string | null;
+  post_title?: string | null;
+  post_body?: string | null;
   author_user_id?: string | null;
   author_comment_count?: number | null;
   author_hidden_count?: number | null;
@@ -421,7 +424,7 @@ function WorkspaceChooser({ user, onChoose, onLogout }: { user: AuthUser; onChoo
 function ModeratorWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUser; onLogout: () => void; onSwitchRole: () => void }) {
   const [theme, setTheme] = useState<'dark' | 'light'>(() => window.localStorage.getItem(THEME_STORAGE_KEY) === 'light' ? 'light' : 'dark');
   const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>(() => workspaceModeFromPath(window.location.pathname));
-  const [page, setPage] = useState<'queue' | 'authors' | 'embed' | 'pipeline' | 'model-test'>(() => workspaceModeFromPath(window.location.pathname) === 'system' ? 'pipeline' : 'queue');
+  const [page, setPage] = useState<'queue' | 'posts' | 'authors' | 'embed' | 'pipeline' | 'model-test'>(() => workspaceModeFromPath(window.location.pathname) === 'system' ? 'pipeline' : 'queue');
   const [localCases, setLocalCases] = useState<ReviewCase[]>(seedCases);
   const [sampleCasesHidden, setSampleCasesHidden] = useState(() => window.localStorage.getItem(SAMPLE_CASES_HIDDEN_KEY) !== 'false');
   const [liveCases, setLiveCases] = useState<ReviewCase[]>([]);
@@ -474,6 +477,10 @@ function ModeratorWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUser; 
   const [exportingYoutube, setExportingYoutube] = useState(false);
 
   const activeModeratorPage = moderatorPages.find((membership) => membership.page_id === activePageId);
+  const moderatorWebPages = useMemo(
+    () => moderatorPages.filter((membership) => membership.platform === 'web'),
+    [moderatorPages],
+  );
 
   useEffect(() => {
     if (!moderatorPages.some((membership) => membership.page_id === activePageId)) {
@@ -951,6 +958,9 @@ function ModeratorWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUser; 
             <button className={`nav-item ${page === 'queue' ? 'active' : ''}`} onClick={() => setPage('queue')} aria-current={page === 'queue' ? 'page' : undefined}>
               <LayoutDashboard size={18} /><span>Kiểm duyệt bình luận</span><span className="nav-count">{openCases}</span>
             </button>
+            <button className={`nav-item ${page === 'posts' ? 'active' : ''}`} onClick={() => setPage('posts')} aria-current={page === 'posts' ? 'page' : undefined}>
+              <FileText size={18} /><span>Bài viết Website</span><span className="nav-count">{moderatorWebPages.length}</span>
+            </button>
             <button className={`nav-item ${page === 'authors' ? 'active' : ''}`} onClick={() => setPage('authors')} aria-current={page === 'authors' ? 'page' : undefined}>
               <Users size={18} /><span>Kiểm duyệt Author</span>
             </button>
@@ -981,7 +991,7 @@ function ModeratorWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUser; 
 
       <main className="main-area">
         <header className="topbar">
-          <div className="breadcrumbs"><span>SafeSpace Studio</span><span className="crumb-slash">/</span><strong>{workspaceMode === 'system' ? 'Điều khiển hệ thống' : page === 'queue' ? 'Kiểm duyệt bình luận' : page === 'authors' ? 'Kiểm duyệt Author' : 'Thử nghiệm nhúng'}</strong></div>
+          <div className="breadcrumbs"><span>SafeSpace Studio</span><span className="crumb-slash">/</span><strong>{workspaceMode === 'system' ? 'Điều khiển hệ thống' : page === 'queue' ? 'Kiểm duyệt bình luận' : page === 'posts' ? 'Bài viết Website' : page === 'authors' ? 'Kiểm duyệt Author' : 'Thử nghiệm nhúng'}</strong></div>
           <div className="topbar-actions">
             <span className="env-pill">
               <span className="status-dot" />
@@ -1009,9 +1019,9 @@ function ModeratorWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUser; 
             <button type="button" aria-pressed={workspaceMode === 'moderation'} className={workspaceMode === 'moderation' ? 'selected' : ''} onClick={() => switchWorkspaceMode('moderation')}><LayoutDashboard size={16} /> Kiểm duyệt</button>
             <button type="button" aria-pressed={workspaceMode === 'system'} className={workspaceMode === 'system' ? 'selected' : ''} onClick={() => switchWorkspaceMode('system')}><Settings2 size={16} /> Điều khiển hệ thống</button>
           </div>}
-          {workspaceMode === 'moderation' && (page === 'queue' || page === 'authors') && <div className="moderation-page-picker">
+          {workspaceMode === 'moderation' && (page === 'queue' || page === 'posts' || page === 'authors') && <div className="moderation-page-picker">
             <span className="moderation-page-picker-label">Page được phân công</span>
-            <div className="moderation-page-switch" role="group" aria-label={`Chọn Page ${page === 'queue' ? 'kiểm duyệt bình luận' : 'kiểm duyệt Author'}`}>
+            <div className="moderation-page-switch" role="group" aria-label={`Chọn Page ${page === 'queue' ? 'kiểm duyệt bình luận' : page === 'posts' ? 'đăng bài viết Website' : 'kiểm duyệt Author'}`}>
               {moderatorPages.map((membership) => <button key={membership.page_id} type="button" aria-pressed={membership.page_id === activePageId} className={membership.page_id === activePageId ? 'selected' : ''} onClick={() => setActivePageId(membership.page_id)}>
                 <strong>{membership.page_name}</strong>
                 <small>{platformLabel(membership.platform)}</small>
@@ -1023,8 +1033,12 @@ function ModeratorWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUser; 
             <Users size={15} aria-hidden="true" />
             <span>Đang kiểm duyệt Page</span>
             <strong>{activeModeratorPage ? `${activeModeratorPage.page_name} · ${platformLabel(activeModeratorPage.platform)}` : 'Chưa được phân công Page'}</strong>
+            {activeModeratorPage?.platform === 'web' && (
+              <button type="button" className="moderation-context-post-link" onClick={() => setPage('posts')}>
+                <FileText size={14} aria-hidden="true" /> Đăng &amp; xem bài viết
+              </button>
+            )}
           </div>}
-          {workspaceMode === 'moderation' && page === 'queue' && activePageId && <details className="moderator-page-posts"><summary>Bài viết của Page</summary><PagePosts pageId={activePageId} canPublish /></details>}
           {workspaceMode === 'moderation' && page === 'queue' && <section className="moderator-page-overview panel" aria-labelledby="moderator-page-overview-title">
             <div className="moderator-page-overview-heading">
               <div>
@@ -1152,6 +1166,7 @@ function ModeratorWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUser; 
                         <div className="case-main">
                           <div className="case-meta"><strong>{item.author}</strong><span>{item.time}</span></div>
                           <div className="case-source"><MessageCircle size={12} /> {item.source}</div>
+                          {item.post_id && <div className="case-post-ref"><FileText size={11} aria-hidden="true" /> {postDisplayTitle({ title: item.post_title, body: item.post_body })}</div>}
                           <p>{item.body}</p>
                           <div className="case-tags">
                             <span className={item.priority === 'High' && item.status !== 'decided' ? 'priority-tag high' : 'priority-tag'}>{item.priority === 'High' && item.status !== 'decided' ? <CircleAlert size={11} /> : <Clock3 size={11} />}{item.status === 'decided' ? decisionLabel(item.decision) : item.priority === 'High' ? 'Ưu tiên cao' : 'Cần xem xét'}</span>
@@ -1212,6 +1227,13 @@ function ModeratorWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUser; 
                     <button type="button" className="button-danger" disabled={banningAuthor} aria-busy={banningAuthor} onClick={() => void banSelectedAuthor()}>{banningAuthor ? 'Đang xử lý…' : 'Chặn Author khỏi Page'}</button>
                   </div>}
                   <div className="source-card"><div className="source-icon"><Play size={13} fill="currentColor" /></div><div><small>{selectedCase.source === 'SafeSpace Dashboard' ? 'NGUỒN BÌNH LUẬN' : 'BÌNH LUẬN TRÊN'}</small><strong>{selectedCase.source}</strong></div></div>
+                  {selectedCase.post_id && (
+                    <section className="moderator-post-context" aria-label="Ngữ cảnh bài viết được bình luận">
+                      <div className="moderator-post-context-label"><FileText size={13} aria-hidden="true" /> BÀI VIẾT ĐƯỢC BÌNH LUẬN</div>
+                      <strong>{postDisplayTitle({ title: selectedCase.post_title, body: selectedCase.post_body })}</strong>
+                      {selectedCase.post_body && <p>{selectedCase.post_body}</p>}
+                    </section>
+                  )}
 
                   <section className="content-section"><div className="section-heading"><div><h3>Nội dung bình luận</h3><span>Ngôn ngữ gốc: tiếng Anh</span></div></div><blockquote>{selectedCase.body}</blockquote></section>
 
@@ -1267,6 +1289,52 @@ function ModeratorWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUser; 
                 </section> : null}
               </div>
             </>
+          ) : page === 'posts' ? (
+            <section className="moderator-posts-page" aria-labelledby="moderator-posts-title">
+              <div className="page-heading">
+                <div>
+                  <div className="eyebrow"><span className="eyebrow-line" /> BÀI VIẾT WEBSITE</div>
+                  <h1 id="moderator-posts-title">Đăng bài viết trên Page Website</h1>
+                  <p>Chỉ các Page nền tảng Website được phép đăng bài viết để Author chọn bài và bình luận.</p>
+                </div>
+              </div>
+              {activeModeratorPage?.platform === 'web' && activePageId ? (
+                <PagePosts
+                  pageId={activePageId}
+                  pageName={activeModeratorPage.page_name}
+                  canPublish
+                  roleLabel="Moderator"
+                />
+              ) : (
+                <section className="panel moderator-posts-nonweb">
+                  <FileText size={22} aria-hidden="true" />
+                  <strong>
+                    {activeModeratorPage
+                      ? `Page “${activeModeratorPage.page_name}” thuộc nền tảng ${platformLabel(activeModeratorPage.platform)}`
+                      : 'Chưa có Page Website nào được phân công'}
+                  </strong>
+                  <p>
+                    {moderatorWebPages.length > 0
+                      ? 'Chức năng đăng bài viết chỉ áp dụng cho các Page nền tảng Website. Chọn một Page Website bên dưới để đăng và quản lý bài viết.'
+                      : 'Tài khoản Moderator của bạn hiện chưa được phân công Page nền tảng Website nào. Hãy nhờ Community Admin phân công Page Website để đăng bài.'}
+                  </p>
+                  {moderatorWebPages.length > 0 && (
+                    <div className="moderator-posts-web-shortcuts">
+                      {moderatorWebPages.map((membership) => (
+                        <button
+                          key={membership.page_id}
+                          type="button"
+                          className="button-secondary"
+                          onClick={() => setActivePageId(membership.page_id)}
+                        >
+                          <FileText size={14} aria-hidden="true" /> Mở {membership.page_name}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </section>
+              )}
+            </section>
           ) : page === 'authors' ? (
             <ModeratorAuthorsPage
               pageId={activePageId}

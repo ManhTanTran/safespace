@@ -237,7 +237,18 @@ class SafeSpaceRequestHandler(BaseHTTPRequestHandler):
             if not AUTH.has_page_membership(str(user["user_id"]), page_id):
                 self._send_json(403, {"code": "PAGE_FORBIDDEN", "message": "Bạn chưa tham gia Page này."})
                 return
-            self._send_json(200, {"items": STORE.list_page_posts(page_id)})
+            page = AUTH.get_page(page_id)
+            if page is None:
+                self._send_json(404, {"code": "PAGE_NOT_FOUND", "message": "Không tìm thấy Page."})
+                return
+            posts_enabled = page["platform"] == "web"
+            self._send_json(
+                200,
+                {
+                    "items": STORE.list_page_posts(page_id) if posts_enabled else [],
+                    "posts_enabled": posts_enabled,
+                },
+            )
             return
 
         if path == "/api/author/comments":
@@ -259,8 +270,12 @@ class SafeSpaceRequestHandler(BaseHTTPRequestHandler):
             if view not in {"", "recent", "all"}:
                 self._send_json(422, {"code": "INVALID_VIEW", "message": "Chế độ xem không hợp lệ."})
                 return
+            post_id = str(query.get("post_id", [""])[0] or "").strip() or None
+            if post_id is not None and STORE.get_page_post(page_id, post_id) is None:
+                self._send_json(404, {"code": "POST_NOT_FOUND", "message": "Không tìm thấy bài viết này trong Page."})
+                return
             limit = 11 if view == "recent" else None if view == "all" else 100
-            items = STORE.list_author_page_comments(page_id, limit=limit)
+            items = STORE.list_author_page_comments(page_id, limit=limit, post_id=post_id)
             self._send_json(200, {"items": items[:10] if view == "recent" else items, "has_more": view == "recent" and len(items) > 10})
             return
 
@@ -536,14 +551,42 @@ class SafeSpaceRequestHandler(BaseHTTPRequestHandler):
             if user is None:
                 self._send_json(401, {"code": "AUTH_REQUIRED", "message": "Vui lòng đăng nhập."})
                 return
+            page = AUTH.get_page(page_id)
+            if page is None:
+                self._send_json(404, {"code": "PAGE_NOT_FOUND", "message": "Không tìm thấy Page."})
+                return
+            if page["platform"] != "web":
+                self._send_json(
+                    422,
+                    {
+                        "code": "POSTS_ONLY_FOR_WEBSITE",
+                        "message": "Chỉ hỗ trợ đăng bài viết trên các Page nền tảng Website.",
+                    },
+                )
+                return
             if not any(AUTH.has_role(str(user["user_id"]), role, page_id) for role in ("community_admin", "moderator")):
                 self._send_json(403, {"code": "PAGE_FORBIDDEN", "message": "Bạn không có quyền đăng bài trên Page này."})
+                return
+            title = str(body.get("title", "")).strip()
+            if len(title) > 200:
+                self._send_json(422, {"code": "INVALID_POST", "message": "Tiêu đề bài viết không quá 200 ký tự."})
                 return
             content = str(body.get("body", "")).strip()
             if not content or len(content) > 5000:
                 self._send_json(422, {"code": "INVALID_POST", "message": "Bài viết cần có nội dung và không quá 5.000 ký tự."})
                 return
-            self._send_json(201, {"post": STORE.create_page_post(page_id, str(user["user_id"]), str(user["display_name"]), content)})
+            self._send_json(
+                201,
+                {
+                    "post": STORE.create_page_post(
+                        page_id,
+                        str(user["user_id"]),
+                        str(user["display_name"]),
+                        content,
+                        title=title,
+                    )
+                },
+            )
             return
 
         if path == "/api/pages":
@@ -823,6 +866,28 @@ class SafeSpaceRequestHandler(BaseHTTPRequestHandler):
             if page_id not in allowed_page_ids:
                 self._send_json(403, {"code": "PAGE_FORBIDDEN", "message": "Bạn cần tham gia Page trước khi gửi bình luận."})
                 return
+            page = AUTH.get_page(page_id)
+            post_id: str | None = None
+            if page and page["platform"] == "web":
+                post_id = str(body.get("post_id", "")).strip() or None
+                if not post_id:
+                    self._send_json(
+                        422,
+                        {
+                            "code": "POST_REQUIRED",
+                            "message": "Hãy chọn một bài viết trong Page trước khi gửi bình luận.",
+                        },
+                    )
+                    return
+                if STORE.get_page_post(page_id, post_id) is None:
+                    self._send_json(
+                        404,
+                        {
+                            "code": "POST_NOT_FOUND",
+                            "message": "Không tìm thấy bài viết này trong Page.",
+                        },
+                    )
+                    return
             status, response_payload, _ = STORE.submit_comment(
                 idempotency_key=idem_key,
                 body=str(body.get("body", "")),
@@ -831,6 +896,7 @@ class SafeSpaceRequestHandler(BaseHTTPRequestHandler):
                 source="SafeSpace Dashboard",
                 video_id=page_id,
                 page_id=page_id,
+                post_id=post_id,
                 time_label=str(body.get("time", "Vừa xong")),
             )
             self._send_json(status, response_payload)
@@ -876,6 +942,7 @@ class SafeSpaceRequestHandler(BaseHTTPRequestHandler):
             user: dict[str, Any] | None = None
             author_user_id: str | None = None
             author_name = str(body.get("author", "YouTube User"))
+            post_id: str | None = None
             if source == "SafeSpace Dashboard":
                 if not self._require_trusted_origin():
                     return
@@ -891,6 +958,27 @@ class SafeSpaceRequestHandler(BaseHTTPRequestHandler):
                 if page_id not in allowed_page_ids:
                     self._send_json(403, {"code": "PAGE_FORBIDDEN", "message": "Bạn cần tham gia Page trước khi gửi bình luận."})
                     return
+                page = AUTH.get_page(page_id)
+                if page and page["platform"] == "web":
+                    post_id = str(body.get("post_id", "")).strip() or None
+                    if not post_id:
+                        self._send_json(
+                            422,
+                            {
+                                "code": "POST_REQUIRED",
+                                "message": "Hãy chọn một bài viết trong Page trước khi gửi bình luận.",
+                            },
+                        )
+                        return
+                    if STORE.get_page_post(page_id, post_id) is None:
+                        self._send_json(
+                            404,
+                            {
+                                "code": "POST_NOT_FOUND",
+                                "message": "Không tìm thấy bài viết này trong Page.",
+                            },
+                        )
+                        return
                 author_user_id = str(user["user_id"])
             else:
                 page_id = AUTH.page_id_for_external_id(str(body.get("video_id", "")))
@@ -912,6 +1000,7 @@ class SafeSpaceRequestHandler(BaseHTTPRequestHandler):
                 source=source,
                 video_id=str(body.get("video_id", "unknown")),
                 page_id=page_id,
+                post_id=post_id,
                 time_label=str(body.get("time", "Recently")),
                 external_comment_id=body.get("comment_id"),
             )

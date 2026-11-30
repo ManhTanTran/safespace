@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type InputHTMLAttributes, type ReactNode } from 'react';
-import { Check, ChevronDown, Clock3, Eye, EyeOff, Globe, LockKeyhole, LogOut, MessageCircle, MessagesSquare, RefreshCw, Send, ShieldCheck, Sun, Moon } from 'lucide-react';
-import { PagePosts } from './PagePosts';
+import { ArrowLeft, Check, ChevronDown, Clock3, Eye, EyeOff, FileText, Globe, LockKeyhole, LogOut, MessageCircle, MessagesSquare, RefreshCw, Send, ShieldCheck, Sun, Moon } from 'lucide-react';
+import { postDisplayTitle, postPreviewText, type PagePost } from './PagePosts';
 
 const configuredBackendUrl = (import.meta.env.VITE_BACKEND_URL ?? '').replace(/\/+$/, '');
 const clientHostname = typeof window === 'undefined' ? '' : window.location.hostname.toLowerCase();
@@ -51,6 +51,9 @@ export type AccessiblePage = {
 export type AuthorComment = {
   comment_id: string;
   page_id: string;
+  post_id?: string | null;
+  post_title?: string | null;
+  post_body?: string | null;
   video_id: string;
   source: string;
   body: string;
@@ -78,6 +81,7 @@ export type AuthorComment = {
 
 type PublishedPageComment = {
   comment_id: string;
+  post_id?: string | null;
   author: string;
   initials: string;
   body: string;
@@ -269,6 +273,11 @@ export function AuthorWorkspace({ user, onLogout, onSwitchRole }: AuthorWorkspac
   const [notice, setNotice] = useState('');
   const [pages, setPages] = useState<AccessiblePage[]>([]);
   const [selectedPageId, setSelectedPageId] = useState('');
+  const [pagePosts, setPagePosts] = useState<PagePost[]>([]);
+  const [postsLoading, setPostsLoading] = useState(false);
+  const [postsError, setPostsError] = useState('');
+  const [postsReload, setPostsReload] = useState(0);
+  const [selectedPostId, setSelectedPostId] = useState('');
   const [joiningPageId, setJoiningPageId] = useState('');
   const [composerOpen, setComposerOpen] = useState(authorSectionFromHash() === 'compose');
   const [publishedComments, setPublishedComments] = useState<PublishedPageComment[]>([]);
@@ -281,17 +290,35 @@ export function AuthorWorkspace({ user, onLogout, onSwitchRole }: AuthorWorkspac
   const pagePickerRef = useRef<HTMLDetailsElement>(null);
   const commentInputRef = useRef<HTMLTextAreaElement>(null);
 
+  const selectedPage = pages.find((page) => page.page_id === selectedPageId);
+  const isWebsitePage = selectedPage?.platform === 'web';
+  const selectedPost = useMemo(
+    () => (isWebsitePage ? pagePosts.find((post) => post.post_id === selectedPostId) ?? null : null),
+    [isWebsitePage, pagePosts, selectedPostId],
+  );
+
   useEffect(() => {
     setShowAllComments(false);
     setHasMoreComments(false);
+    setSelectedPostId('');
+    setComposerOpen(false);
+    setBody('');
   }, [selectedPageId]);
+
+  useEffect(() => {
+    setShowAllComments(false);
+    setHasMoreComments(false);
+  }, [selectedPostId]);
 
   useEffect(() => {
     const syncActiveSection = () => {
       const nextSection = authorSectionFromHash();
       setActiveSection(nextSection);
       setComposerOpen(nextSection === 'compose');
-      if (nextSection === 'overview' || nextSection === 'pages' || nextSection === 'discovery') setSelectedPageId('');
+      if (nextSection === 'overview' || nextSection === 'pages' || nextSection === 'discovery') {
+        setSelectedPageId('');
+        setSelectedPostId('');
+      }
     };
     window.addEventListener('hashchange', syncActiveSection);
     window.addEventListener('popstate', syncActiveSection);
@@ -334,7 +361,41 @@ export function AuthorWorkspace({ user, onLogout, onSwitchRole }: AuthorWorkspac
   }, []);
 
   useEffect(() => {
-    if (!selectedPageId) {
+    if (!selectedPageId || !isWebsitePage) {
+      setPagePosts([]);
+      setPostsLoading(false);
+      setPostsError('');
+      setSelectedPostId('');
+      return;
+    }
+    let active = true;
+    async function loadPosts(isInitial = false) {
+      if (active && isInitial) { setPostsLoading(true); setPostsError(''); }
+      try {
+        const response = await apiFetch(`/api/pages/${encodeURIComponent(selectedPageId)}/posts`);
+        const payload = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(payload.message || 'Không tải được danh sách bài viết.');
+        if (active) {
+          const items: PagePost[] = Array.isArray(payload.items) ? payload.items : [];
+          setPagePosts(items);
+          setSelectedPostId((current) => current && items.some((post) => post.post_id === current) ? current : '');
+        }
+      } catch (error) {
+        if (active) {
+          setPagePosts([]);
+          setPostsError(error instanceof Error ? error.message : 'Không tải được danh sách bài viết.');
+        }
+      } finally {
+        if (active) setPostsLoading(false);
+      }
+    }
+    void loadPosts(true);
+    const timer = window.setInterval(() => void loadPosts(), 5000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [selectedPageId, isWebsitePage, postsReload]);
+
+  useEffect(() => {
+    if (!selectedPageId || (isWebsitePage && !selectedPostId)) {
       setPublishedComments([]);
       setPublishedLoading(false);
       setPublishedError('');
@@ -345,9 +406,10 @@ export function AuthorWorkspace({ user, onLogout, onSwitchRole }: AuthorWorkspac
     async function loadPublishedComments(isInitial = false) {
       if (active && isInitial) { setPublishedLoading(true); setPublishedError(''); }
       try {
-        const response = await apiFetch(`/api/author/page-comments?page_id=${encodeURIComponent(selectedPageId)}&view=${showAllComments ? 'all' : 'recent'}`);
+        const postQuery = isWebsitePage && selectedPostId ? `&post_id=${encodeURIComponent(selectedPostId)}` : '';
+        const response = await apiFetch(`/api/author/page-comments?page_id=${encodeURIComponent(selectedPageId)}${postQuery}&view=${showAllComments ? 'all' : 'recent'}`);
         const payload = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(payload.message || 'Không tải được thảo luận của Page.');
+        if (!response.ok) throw new Error(payload.message || 'Không tải được thảo luận.');
         if (active) {
           const items: PublishedPageComment[] = Array.isArray(payload.items) ? payload.items : [];
           setPublishedComments(showAllComments ? items : items.slice(0, AUTHOR_DISCUSSION_PREVIEW_LIMIT));
@@ -356,7 +418,7 @@ export function AuthorWorkspace({ user, onLogout, onSwitchRole }: AuthorWorkspac
       } catch (error) {
         if (active) {
           setPublishedComments([]);
-          setPublishedError(error instanceof Error ? error.message : 'Không tải được thảo luận của Page.');
+          setPublishedError(error instanceof Error ? error.message : 'Không tải được thảo luận.');
         }
       } finally {
         if (active) setPublishedLoading(false);
@@ -365,19 +427,28 @@ export function AuthorWorkspace({ user, onLogout, onSwitchRole }: AuthorWorkspac
     void loadPublishedComments(true);
     const timer = window.setInterval(() => void loadPublishedComments(), 3000);
     return () => { active = false; window.clearInterval(timer); };
-  }, [selectedPageId, publishedReload, showAllComments]);
+  }, [selectedPageId, isWebsitePage, selectedPostId, publishedReload, showAllComments]);
 
   async function submitComment(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const cleanBody = body.trim();
     if (!cleanBody || posting || !selectedPageId) return;
+    if (isWebsitePage && !selectedPostId) {
+      setNotice('Hãy chọn một bài viết trước khi gửi bình luận.');
+      return;
+    }
     setPosting(true);
     setNotice('');
     try {
       const response = await apiFetch('/api/author/comments', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Idempotency-Key': `author-${crypto.randomUUID()}` },
-        body: JSON.stringify({ body: cleanBody, page_id: selectedPageId, time: new Date().toLocaleString('vi-VN') }),
+        body: JSON.stringify({
+          body: cleanBody,
+          page_id: selectedPageId,
+          ...(isWebsitePage ? { post_id: selectedPostId } : {}),
+          time: new Date().toLocaleString('vi-VN'),
+        }),
       });
       const payload = await response.json().catch(() => ({}));
       if (!response.ok) {
@@ -388,8 +459,11 @@ export function AuthorWorkspace({ user, onLogout, onSwitchRole }: AuthorWorkspac
       setActiveBucket('pending');
       navigatePageSection('community');
       setPublishedReload((value) => value + 1);
+      if (isWebsitePage) setPostsReload((value) => value + 1);
       await refreshComments();
-      setNotice('Đã nhận bình luận. Bạn có thể theo dõi trạng thái tại Page này.');
+      setNotice(isWebsitePage
+        ? 'Đã nhận bình luận cho bài viết này. Bạn có thể theo dõi trạng thái tại đây hoặc mục Bình luận của tôi.'
+        : 'Đã nhận bình luận. Bạn có thể theo dõi trạng thái tại Page này.');
     } catch {
       setNotice('Không kết nối được backend; bình luận chưa được gửi.');
     } finally {
@@ -415,7 +489,9 @@ export function AuthorWorkspace({ user, onLogout, onSwitchRole }: AuthorWorkspac
       await refreshComments();
       if (payload.status === 'joined') {
         openPage(page.page_id);
-        setNotice(`Đã tham gia ${page.name}. Page đã có trong tab gửi bình luận.`);
+        setNotice(page.platform === 'web'
+          ? `Đã tham gia ${page.name}. Hãy chọn một bài viết trong Page để bình luận.`
+          : `Đã tham gia ${page.name}. Page đã có trong tab gửi bình luận.`);
       } else {
         setNotice(`Đã gửi yêu cầu tham gia ${page.name}. Bạn có thể dùng Page sau khi được duyệt.`);
       }
@@ -439,13 +515,26 @@ export function AuthorWorkspace({ user, onLogout, onSwitchRole }: AuthorWorkspac
   }
 
   function openCommentComposer() {
+    if (isWebsitePage && !selectedPostId) {
+      setNotice('Hãy chọn một bài viết trước khi viết bình luận.');
+      return;
+    }
     navigatePageSection('community', true);
     window.requestAnimationFrame(() => commentInputRef.current?.focus());
+  }
+
+  function openPost(postId: string) {
+    setSelectedPostId(postId);
+    setComposerOpen(false);
+    setActiveSection('community');
+    setNotice('');
+    updateAuthorHash('author-community');
   }
 
   function openPage(pageId: string) {
     if (pagePickerRef.current) pagePickerRef.current.open = false;
     setSelectedPageId(pageId);
+    setSelectedPostId('');
     setComposerOpen(false);
     setActiveSection('community');
     updateAuthorHash('author-community');
@@ -454,6 +543,7 @@ export function AuthorWorkspace({ user, onLogout, onSwitchRole }: AuthorWorkspac
   function showAllPages() {
     if (pagePickerRef.current) pagePickerRef.current.open = false;
     setSelectedPageId('');
+    setSelectedPostId('');
     setComposerOpen(false);
     setActiveSection('pages');
     updateAuthorHash('author-pages');
@@ -466,7 +556,6 @@ export function AuthorWorkspace({ user, onLogout, onSwitchRole }: AuthorWorkspac
   const joinedPages = useMemo(() => pages.filter((page) => page.roles.includes('author')), [pages]);
   const discoverablePages = useMemo(() => pages.filter((page) => !page.roles.includes('author')), [pages]);
   const initials = userInitials(user.display_name);
-  const selectedPage = pages.find((page) => page.page_id === selectedPageId);
   const activePageView = activeSection === 'comments' ? 'comments' : 'community';
 
   return (
@@ -502,7 +591,7 @@ export function AuthorWorkspace({ user, onLogout, onSwitchRole }: AuthorWorkspac
       </aside>
 
       <main className="author-main" id="author-main">
-        <header className="author-topbar"><div><span>SafeSpace</span><span className="author-breadcrumb">/ Author{selectedPage ? ` / ${selectedPage.name}` : ''}</span></div><div className="author-top-actions"><span className="author-online"><i /> {loading ? 'Đang kết nối' : 'Đã đồng bộ'}</span>{(user.roles?.length ?? 0) > 1 && <button type="button" className="author-role-switch" onClick={onSwitchRole}>Đổi vai trò</button>}<button type="button" className="author-theme-toggle" aria-label={theme === 'dark' ? 'Chuyển sang giao diện sáng' : 'Chuyển sang giao diện tối'} aria-pressed={theme === 'light'} title={theme === 'dark' ? 'Chuyển sang giao diện sáng' : 'Chuyển sang giao diện tối'} onClick={() => setTheme((current) => current === 'dark' ? 'light' : 'dark')}>{theme === 'dark' ? <Sun size={16} aria-hidden="true" /> : <Moon size={16} aria-hidden="true" />}</button><button type="button" className="author-mobile-logout" onClick={onLogout}><LogOut size={16} /> Đăng xuất</button></div></header>
+        <header className="author-topbar"><div><span>SafeSpace</span><span className="author-breadcrumb">/ Author{selectedPage ? ` / ${selectedPage.name}` : ''}{selectedPost ? ` / ${postDisplayTitle(selectedPost)}` : ''}</span></div><div className="author-top-actions"><span className="author-online"><i /> {loading ? 'Đang kết nối' : 'Đã đồng bộ'}</span>{(user.roles?.length ?? 0) > 1 && <button type="button" className="author-role-switch" onClick={onSwitchRole}>Đổi vai trò</button>}<button type="button" className="author-theme-toggle" aria-label={theme === 'dark' ? 'Chuyển sang giao diện sáng' : 'Chuyển sang giao diện tối'} aria-pressed={theme === 'light'} title={theme === 'dark' ? 'Chuyển sang giao diện sáng' : 'Chuyển sang giao diện tối'} onClick={() => setTheme((current) => current === 'dark' ? 'light' : 'dark')}>{theme === 'dark' ? <Sun size={16} aria-hidden="true" /> : <Moon size={16} aria-hidden="true" />}</button><button type="button" className="author-mobile-logout" onClick={onLogout}><LogOut size={16} /> Đăng xuất</button></div></header>
         <div className="author-content">
           {!selectedPageId && <section className="author-welcome author-membership-welcome" id="author-overview">
             <div className="author-welcome-copy">
@@ -550,22 +639,163 @@ export function AuthorWorkspace({ user, onLogout, onSwitchRole }: AuthorWorkspac
           {selectedPageId && <>
             <section className="author-page-workspace-heading" aria-labelledby="author-page-workspace-title">
               <div className="author-page-workspace-copy">
-                <span className="author-page-workspace-platform">{selectedPage?.platform ?? 'Page'}</span>
+                <span className="author-page-workspace-platform">{selectedPage?.platform === 'web' ? 'Website' : selectedPage?.platform ?? 'Page'}</span>
                 <h1 id="author-page-workspace-title">{selectedPage?.name ?? 'Page đang mở'}</h1>
-                <p>Xem nội dung, tham gia thảo luận và theo dõi bình luận của bạn.</p>
+                <p>
+                  {isWebsitePage
+                    ? selectedPost
+                      ? 'Đọc nội dung bài viết và thảo luận cùng cộng đồng bên dưới.'
+                      : 'Chọn một bài viết trong Page để xem nội dung đầy đủ và gửi bình luận.'
+                    : 'Xem nội dung, tham gia thảo luận và theo dõi bình luận của bạn.'}
+                </p>
               </div>
-              <button type="button" className="author-page-write-button" aria-controls="author-compose" aria-expanded={composerOpen} onClick={openCommentComposer}><Send size={16} aria-hidden="true" /> Viết bình luận</button>
+              {(!isWebsitePage || Boolean(selectedPost)) ? (
+                <button type="button" className="author-page-write-button" aria-controls="author-compose" aria-expanded={isWebsitePage ? true : composerOpen} onClick={openCommentComposer}>
+                  <Send size={16} aria-hidden="true" /> Viết bình luận
+                </button>
+              ) : (
+                <span className="author-select-post-hint"><FileText size={15} aria-hidden="true" /> Chọn bài viết để bình luận</span>
+              )}
             </section>
 
             <nav className="author-page-view-nav" aria-label="Nội dung Page">
-              <button type="button" className={activePageView === 'community' ? 'active' : ''} aria-pressed={activePageView === 'community'} aria-controls="author-community" onClick={() => navigatePageSection('community')}><MessagesSquare size={16} aria-hidden="true" /> Thảo luận</button>
-              <button type="button" className={activePageView === 'comments' ? 'active' : ''} aria-pressed={activePageView === 'comments'} aria-controls="author-comments" onClick={() => navigatePageSection('comments')}><Clock3 size={16} aria-hidden="true" /> Bình luận của tôi <span>{pending.length}</span></button>
+              <button type="button" className={activePageView === 'community' ? 'active' : ''} aria-pressed={activePageView === 'community'} aria-controls="author-community" onClick={() => navigatePageSection('community')}>
+                {isWebsitePage ? <><FileText size={16} aria-hidden="true" /> {selectedPost ? 'Bài viết & bình luận' : 'Bài viết'} <span>{pagePosts.length}</span></> : <><MessagesSquare size={16} aria-hidden="true" /> Thảo luận</>}
+              </button>
+              <button type="button" className={activePageView === 'comments' ? 'active' : ''} aria-pressed={activePageView === 'comments'} aria-controls="author-comments" onClick={() => navigatePageSection('comments')}>
+                <Clock3 size={16} aria-hidden="true" /> Bình luận của tôi <span>{pending.length}</span>
+              </button>
             </nav>
 
-            <div className="author-page-view" key={`${selectedPageId}-${activePageView}`}>
-              {activePageView === 'community' && <section className="author-comments author-page-view-panel" id="author-community" aria-labelledby="author-community-title">
+            <div className="author-page-view" key={`${selectedPageId}-${activePageView}-${selectedPostId}`}>
+              {activePageView === 'community' && isWebsitePage && !selectedPost && (
+                <section className="author-comments author-page-view-panel" id="author-community" aria-labelledby="author-community-title">
+                  <div className="author-section-title">
+                    <div>
+                      <h2 id="author-community-title">Bài viết trên {selectedPage?.name}</h2>
+                      <p>Hãy chọn một bài viết bên dưới để đọc nội dung và gửi bình luận.</p>
+                    </div>
+                    <button type="button" className="author-refresh" disabled={postsLoading} onClick={() => setPostsReload((value) => value + 1)}>
+                      <RefreshCw size={14} aria-hidden="true" /> Làm mới
+                    </button>
+                  </div>
+                  {postsLoading ? (
+                    <div className="author-empty" role="status">Đang tải danh sách bài viết…</div>
+                  ) : postsError ? (
+                    <div className="author-empty" role="status"><strong>Chưa tải được bài viết</strong><p>{postsError}</p></div>
+                  ) : pagePosts.length === 0 ? (
+                    <div className="author-empty">
+                      <span className="author-empty-icon"><FileText size={18} /></span>
+                      <strong>Page này chưa có bài viết nào</strong>
+                      <p>Bạn chỉ có thể bình luận sau khi Admin hoặc Moderator đăng bài viết trên Page Website này.</p>
+                    </div>
+                  ) : (
+                    <div className="author-post-list">
+                      {pagePosts.map((post) => (
+                        <article className="author-post-select-card" key={post.post_id}>
+                          <div className="author-comment-meta">
+                            <strong>{post.author_name} · Quản lý Page</strong>
+                            <time dateTime={post.created_at}>{new Date(post.created_at).toLocaleString('vi-VN')}</time>
+                          </div>
+                          <h3>{postDisplayTitle(post)}</h3>
+                          <p className="author-post-select-preview">{postPreviewText(post.body)}</p>
+                          <div className="author-post-select-footer">
+                            <span className="page-post-comment-count">
+                              <MessageCircle size={13} aria-hidden="true" /> {post.comment_count ?? 0} bình luận
+                            </span>
+                            <button type="button" className="author-page-join" onClick={() => openPost(post.post_id)}>
+                              Xem &amp; bình luận
+                            </button>
+                          </div>
+                        </article>
+                      ))}
+                    </div>
+                  )}
+                </section>
+              )}
+
+              {activePageView === 'community' && isWebsitePage && selectedPost && (
+                <section className="author-comments author-page-view-panel" id="author-community" aria-labelledby="author-community-title">
+                  <div className="author-selected-post-bar">
+                    <button type="button" className="author-back-posts" onClick={() => { setSelectedPostId(''); setComposerOpen(false); }}>
+                      <ArrowLeft size={15} aria-hidden="true" /> Quay lại danh sách bài viết
+                    </button>
+                    <button type="button" className="author-refresh" disabled={publishedLoading} onClick={() => { setPublishedReload((value) => value + 1); setPostsReload((value) => value + 1); }}>
+                      <RefreshCw size={14} aria-hidden="true" /> Làm mới
+                    </button>
+                  </div>
+
+                  <article className="author-selected-post-detail" aria-label="Bài viết đang chọn">
+                    <span className="author-selected-post-eyebrow">BÀI VIẾT ĐANG CHỌN</span>
+                    <h2 id="author-community-title">{postDisplayTitle(selectedPost)}</h2>
+                    <div className="author-comment-meta">
+                      <strong>{selectedPost.author_name} · Quản lý Page</strong>
+                      <time dateTime={selectedPost.created_at}>{new Date(selectedPost.created_at).toLocaleString('vi-VN')}</time>
+                    </div>
+                    <p className="author-comment-body page-post-body">{selectedPost.body}</p>
+                  </article>
+
+                  <form className="author-inline-comment-form" id="author-compose" onSubmit={(event) => void submitComment(event)}>
+                    <label htmlFor="author-comment">Bình luận cho bài viết này</label>
+                    <textarea
+                      ref={commentInputRef}
+                      id="author-comment"
+                      value={body}
+                      onChange={(event) => setBody(event.target.value)}
+                      maxLength={5000}
+                      rows={3}
+                      required
+                      placeholder={`Viết bình luận cho bài viết “${postDisplayTitle(selectedPost)}”…`}
+                    />
+                    <div className="author-form-footer">
+                      <span>{body.length}/5000</span>
+                      <div>
+                        <button type="submit" disabled={posting || !body.trim() || !selectedPostId}>
+                          <Send size={15} /> {posting ? 'Đang gửi…' : 'Gửi bình luận'}
+                        </button>
+                      </div>
+                    </div>
+                  </form>
+
+                  <div className="author-post-discussion-header">
+                    <h3>Bình luận trong bài viết</h3>
+                    <span>{showAllComments ? 'Tất cả bình luận đang hiển thị' : `${AUTHOR_DISCUSSION_PREVIEW_LIMIT} bình luận gần nhất`}</span>
+                  </div>
+                  {publishedLoading ? (
+                    <div className="author-empty" role="status">Đang tải bình luận của bài viết…</div>
+                  ) : publishedError ? (
+                    <div className="author-empty" role="status"><strong>Chưa tải được bình luận</strong><p>{publishedError}</p></div>
+                  ) : publishedComments.length === 0 ? (
+                    <div className="author-empty">
+                      <span className="author-empty-icon"><MessageCircle size={18} /></span>
+                      <strong>Bài viết này chưa có bình luận nào</strong>
+                      <p>Hãy là người đầu tiên chia sẻ ý kiến cho bài viết này.</p>
+                    </div>
+                  ) : (
+                    <div className="author-comment-list">
+                      {publishedComments.map((item) => (
+                        <article className="author-comment-card author-community-card" key={item.comment_id}>
+                          <div className="author-comment-meta">
+                            <strong>{pageComments.some((own) => own.comment_id === item.comment_id) ? `${item.author} · Bạn` : item.author || 'Thành viên'}</strong>
+                            <time dateTime={item.created_at}>{new Date(item.created_at).toLocaleString('vi-VN')}</time>
+                          </div>
+                          <p className="author-comment-body">{item.body}</p>
+                        </article>
+                      ))}
+                    </div>
+                  )}
+                  {(hasMoreComments || showAllComments) && (
+                    <div className="author-discussion-more">
+                      <button type="button" className="author-refresh" aria-expanded={showAllComments} disabled={publishedLoading} onClick={() => setShowAllComments((current) => !current)}>
+                        {showAllComments ? 'Thu gọn' : 'Hiện tất cả bình luận'}
+                      </button>
+                    </div>
+                  )}
+                </section>
+              )}
+
+              {activePageView === 'community' && !isWebsitePage && <section className="author-comments author-page-view-panel" id="author-community" aria-labelledby="author-community-title">
                 <div className="author-section-title"><div><h2 id="author-community-title">Thảo luận của Page</h2><p>{showAllComments ? 'Tất cả bình luận đang hiển thị' : `${AUTHOR_DISCUSSION_PREVIEW_LIMIT} bình luận gần nhất`} · {selectedPage?.name}</p></div><button type="button" className="author-refresh" aria-label="Làm mới thảo luận Page" title="Làm mới thảo luận Page" disabled={!selectedPageId || publishedLoading} onClick={() => setPublishedReload((value) => value + 1)}><RefreshCw size={14} aria-hidden="true" /> Làm mới</button></div>
-                <PagePosts pageId={selectedPageId} variant="discussion-context" pageName={selectedPage?.name} />
                 {composerOpen && <form className="author-inline-comment-form" id="author-compose" onSubmit={(event) => void submitComment(event)}>
                   <label htmlFor="author-comment">Nội dung bình luận</label>
                   <textarea ref={commentInputRef} id="author-comment" value={body} onChange={(event) => setBody(event.target.value)} maxLength={5000} rows={3} required placeholder={`Viết bình luận cho ${selectedPage?.name ?? 'Page'}…`} />
@@ -581,14 +811,13 @@ export function AuthorWorkspace({ user, onLogout, onSwitchRole }: AuthorWorkspac
                   <div><span className="author-stat-icon waiting"><Clock3 size={17} /></span><strong>{pending.length}</strong><small>Đang chờ xử lý</small></div>
                   <div><span className="author-stat-icon done"><Check size={17} /></span><strong>{processed.length}</strong><small>Đã xử lý</small></div>
                 </section>
-                <PagePosts pageId={selectedPageId} variant="discussion-context" pageName={selectedPage?.name} />
                 <section className="author-comments author-page-view-panel" id="author-comments" aria-labelledby="author-comments-title">
                   <div className="author-section-title"><div><h2 id="author-comments-title">Bình luận của tôi</h2><p>Trạng thái bình luận của bạn trên {selectedPage?.name}.</p></div><button type="button" className="author-refresh" onClick={() => void refreshComments()}>Làm mới</button></div>
                   <div className="author-tabs" role="group" aria-label="Lọc bình luận theo trạng thái">
                     <button type="button" aria-pressed={activeBucket === 'pending'} className={activeBucket === 'pending' ? 'active' : ''} onClick={() => setActiveBucket('pending')}>Đang chờ <span>{pending.length}</span></button>
                     <button type="button" aria-pressed={activeBucket === 'processed'} className={activeBucket === 'processed' ? 'active' : ''} onClick={() => setActiveBucket('processed')}>Đã xử lý <span>{processed.length}</span></button>
                   </div>
-                  {loading ? <div className="author-empty">Đang tải bình luận…</div> : visible.length === 0 ? <div className="author-empty"><span className="author-empty-icon"><MessageCircle size={18} /></span><strong>{activeBucket === 'pending' ? 'Không có bình luận đang chờ' : 'Chưa có bình luận đã xử lý'}</strong><p>Bình luận của bạn trên Page đã chọn sẽ xuất hiện tại đây.</p></div> : <div className="author-comment-list">{visible.map((item) => <AuthorCommentCard key={item.comment_id} comment={item} onUpdated={() => void refreshComments()} />)}</div>}
+                  {loading ? <div className="author-empty">Đang tải bình luận…</div> : visible.length === 0 ? <div className="author-empty"><span className="author-empty-icon"><MessageCircle size={18} /></span><strong>{activeBucket === 'pending' ? 'Không có bình luận đang chờ' : 'Chưa có bình luận đã xử lý'}</strong><p>Bình luận của bạn trên Page đã chọn sẽ xuất hiện tại đây.</p></div> : <div className="author-comment-list">{visible.map((item) => <AuthorCommentCard key={item.comment_id} comment={item} onUpdated={() => void refreshComments()} onOpenPost={isWebsitePage && item.post_id && pagePosts.some((post) => post.post_id === item.post_id) ? () => openPost(item.post_id!) : undefined} />)}</div>}
                 </section>
               </div>}
             </div>
@@ -599,7 +828,7 @@ export function AuthorWorkspace({ user, onLogout, onSwitchRole }: AuthorWorkspac
   );
 }
 
-function AuthorCommentCard({ comment, onUpdated }: { comment: AuthorComment; onUpdated: () => void }) {
+function AuthorCommentCard({ comment, onUpdated, onOpenPost }: { comment: AuthorComment; onUpdated: () => void; onOpenPost?: () => void }) {
   const [appealOpen, setAppealOpen] = useState(false);
   const [appealReason, setAppealReason] = useState('');
   const [appealSubmitting, setAppealSubmitting] = useState(false);
@@ -623,6 +852,12 @@ function AuthorCommentCard({ comment, onUpdated }: { comment: AuthorComment; onU
   return (
     <article className="author-comment-card">
       <div className="author-comment-meta"><strong>You · Author</strong><time>{new Date(comment.created_at).toLocaleString('vi-VN')}</time></div>
+      {comment.post_id && (
+        <div className="author-comment-post-ref">
+          <span><FileText size={12} aria-hidden="true" /> Bài viết: <strong>{postDisplayTitle({ title: comment.post_title, body: comment.post_body })}</strong></span>
+          {onOpenPost && <button type="button" onClick={onOpenPost}>Mở bài viết</button>}
+        </div>
+      )}
       <p className="author-comment-body">{comment.body}</p>
       <div className={`author-status status-${comment.status_key.toLowerCase()}`}><i />{comment.bucket === 'pending' ? 'Đang xem xét' : comment.status_key === 'HIDDEN' ? 'Bình luận đã bị ẩn' : 'Đã hiển thị'}</div>
       {comment.moderator_decision && <div className="author-moderator-result"><strong>Quyết định moderator: {comment.status_label}</strong>{comment.decision_explanation && <p>{comment.decision_explanation}</p>}</div>}
