@@ -1,0 +1,188 @@
+/* =========================================================================
+   Sign-in screens (sign in / register, forced password change, workspace
+   choice). Uses the same fonts and palette as the workspaces:
+   tokenized body and display fonts, the dark-green sidebar ground for the
+   intro panel, and the workspace canvas (light/dark) for the form panel.
+   ========================================================================= */
+
+.signal-auth {
+  --auth-hero-bg: #102a23;
+  --auth-hero-line: #365447;
+  --auth-hero-text: #e4f4eb;
+  --auth-hero-muted: #9fbfb1;
+  --auth-hero-accent: #7fdcae;
+  --auth-hero-chip: #1d3a31;
+  --auth-held: #f0a35c;
+  /* form panel: dark */
+  --auth-bg: #0d1119;
+  --auth-surface: #151c28;
+  --auth-border: #2b3748;
+  --auth-border-strong: #354258;
+  --auth-text: #edf3fc;
+  --auth-muted: #9aabc1;
+  --auth-accent: #64d6a0;
+  --auth-button: #087e4c;
+  --auth-button-hover: #066a40;
+}
+html[data-theme='light'] .signal-auth {
+  --auth-bg: #f2f5f9;
+  --auth-surface: #ffffff;
+  --auth-border: #dce4ee;
+  --auth-border-strong: #cbd5e1;
+  --auth-text: #172334;
+  --auth-muted: #526174;
+  --auth-accent: #087e4c;
+}
+
+:root:root .signal-auth.auth-page {
+  display: flex; flex-wrap: wrap; align-items: stretch; justify-content: stretch;
+  min-height: 100vh; padding: 0; background: var(--auth-bg); color: var(--auth-text);
+  font-family: var(--ss-font-body); font-size: 14px; line-height: 1.5;
+}
+
+/* ------------------------------------------------------------ intro panel */
+.signal-auth-hero {
+  flex: 999 1 560px; min-width: 0; padding: clamp(24px, 5vw, 60px);
+  display: flex; flex-direction: column; justify-content: space-between; gap: 44px;
+  background: var(--auth-hero-bg); color: var(--auth-hero-text);
+}
+.signal-auth-top { display: flex; align-items: center; gap: 11px; }
+.signal-auth-top > div { display: grid; gap: 2px; }
+.signal-auth-top strong { font: 800 19px/1 var(--ss-font-display); letter-spacing: -.7px; color: var(--auth-hero-text); }
+.signal-auth-top strong span { color: #64d6a0; }
+.signal-auth-top small { color: var(--auth-hero-muted); font-size: 9px; font-weight: 700; letter-spacing: 1.35px; }
+.signal-mark { display: grid; place-items: center; width: 38px; height: 38px; border-radius: 11px; background: #64d6a0; color: #07130e; }
+.signal-auth-stage { display: flex; align-items: center; justify-content: space-between; gap: 40px; }
+.signal-auth-word {
+  margin: 0; font-family: var(--ss-font-display); font-weight: 800;
+  font-size: clamp(64px, 9.5vw, 156px); line-height: .86; letter-spacing: -.055em; color: var(--auth-hero-text);
+}
+.signal-auth-word span { color: #64d6a0; }
+
+/* A — comment stream through a filter */
+.signal-filter { flex: 0 1 380px; display: grid; gap: 14px; }
+.signal-filter-field {
+  position: relative; height: 300px; overflow: hidden;
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 12%, #000 88%, transparent);
+  mask-image: linear-gradient(to right, transparent, #000 12%, #000 88%, transparent);
+}
+.signal-filter-field > i {
+  position: absolute; left: -4%; width: 8px; height: 8px; border-radius: 50%;
+  background: var(--auth-hero-muted); opacity: 0;
+  animation-timing-function: linear; animation-iteration-count: infinite;
+}
+.signal-filter-field > i.pass { animation-name: auth-dot-pass; }
+.signal-filter-field > i.held { animation-name: auth-dot-held; }
+.signal-filter-gate {
+  position: absolute; top: 0; bottom: 0; left: 52%; width: 2px; border-radius: 1px;
+  background: var(--auth-hero-accent); box-shadow: 0 0 0 rgba(127, 220, 174, 0);
+  animation: auth-gate 2.6s ease-in-out infinite;
+}
+.signal-filter-gate b {
+  position: absolute; top: 0; left: 8px; padding: 2px 7px; border-radius: 5px; white-space: nowrap;
+  background: var(--auth-hero-chip); color: var(--auth-hero-accent); font-size: 9px; font-weight: 800; letter-spacing: .12em;
+}
+.signal-filter-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; color: var(--auth-hero-muted); font-size: 12px; }
+.signal-filter-legend span { display: inline-flex; align-items: center; gap: 7px; }
+.signal-filter-legend i { width: 8px; height: 8px; border-radius: 50%; }
+.signal-filter-legend i.pass { background: var(--auth-hero-accent); }
+.signal-filter-legend i.held { background: var(--auth-held); }
+
+/* C — a dot travels along the three steps */
+.signal-steps-wrap { display: grid; gap: 16px; }
+.signal-steps-track { position: relative; height: 2px; border-radius: 1px; background: var(--auth-hero-line); }
+.signal-steps-track i {
+  position: absolute; top: 50%; left: 0; width: 10px; height: 10px; margin: -5px 0 0 -5px; border-radius: 50%;
+  background: var(--auth-hero-accent); box-shadow: 0 0 12px rgba(127, 220, 174, .7);
+  animation: auth-travel 6s linear infinite;
+}
+.signal-steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; margin: 0; padding: 0; list-style: none; }
+.signal-steps li { display: grid; align-content: start; gap: 5px; animation: auth-step 6s linear infinite; }
+.signal-steps .step-2 { animation-delay: -4s; }
+.signal-steps .step-3 { animation-delay: -2s; }
+.signal-step-num { font-size: 11px; font-weight: 800; letter-spacing: .1em; color: var(--auth-hero-accent); }
+.signal-steps li strong { font-family: var(--ss-font-display); font-weight: 700; }
+.signal-steps li small { color: var(--auth-hero-muted); font-size: 13px; }
+
+/* -------------------------------------------------------------- form panel */
+.signal-auth-panel { position: relative; flex: 1 1 420px; min-width: 0; display: flex; align-items: center; justify-content: center; padding: clamp(24px, 5vw, 64px); background: var(--auth-bg); }
+.signal-theme-toggle {
+  position: absolute; top: 20px; right: 20px; display: grid; place-items: center; width: 40px; height: 40px;
+  border: 1px solid var(--auth-border-strong); border-radius: 9px; background: var(--auth-surface); color: var(--auth-text);
+}
+.signal-theme-toggle:hover { border-color: var(--auth-accent); }
+.signal-auth-inner { width: 100%; max-width: 400px; display: grid; gap: 24px; }
+.signal-tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); border-bottom: 1px solid var(--auth-border); }
+.signal-tabs button { min-height: 46px; margin-bottom: -1px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--auth-muted); font-size: 14px; font-weight: 600; }
+.signal-tabs button[aria-selected='true'] { border-bottom-color: var(--auth-accent); color: var(--auth-text); font-weight: 700; }
+.signal-tabs button:hover { color: var(--auth-text); }
+
+:root:root .signal-auth .auth-heading { display: grid; gap: 8px; margin: 0; text-align: left; }
+:root:root .signal-auth .auth-heading .auth-eyebrow { margin: 0; color: var(--auth-accent); font-size: 10px; font-weight: 800; letter-spacing: .14em; }
+:root:root .signal-auth .auth-heading h1 { margin: 0; color: var(--auth-text); font: 800 34px/1.1 var(--ss-font-display); letter-spacing: -.04em; }
+:root:root .signal-auth .auth-heading p { margin: 0; color: var(--auth-muted); font-size: 14px; }
+:root:root .signal-auth .auth-form { display: grid; gap: 16px; margin: 0; }
+:root:root .signal-auth .auth-field label { color: var(--auth-text); font-size: 12px; font-weight: 650; }
+:root:root .signal-auth .auth-field input {
+  min-height: 46px; padding: 0 13px; border: 1px solid var(--auth-border-strong); border-radius: 9px;
+  background: var(--auth-surface); color: var(--auth-text); font-size: 14px;
+}
+:root:root .signal-auth .auth-field .password-input input { padding-right: 50px; }
+:root:root .signal-auth .auth-field input::placeholder { color: var(--auth-muted); opacity: .8; }
+:root:root .signal-auth .auth-field input:focus { border-color: var(--auth-accent); outline: none; }
+:root:root .signal-auth .password-toggle { right: 4px; width: 38px; height: 38px; color: var(--auth-muted); }
+:root:root .signal-auth .password-toggle:hover { background: color-mix(in srgb, var(--auth-border) 60%, transparent); color: var(--auth-text); }
+:root:root .signal-auth .auth-submit {
+  min-height: 48px; border: 1px solid var(--auth-button); border-radius: 9px; background: var(--auth-button); color: #fff;
+  font-size: 14px; font-weight: 700; box-shadow: none;
+}
+:root:root .signal-auth .auth-submit:hover:not(:disabled) { background: var(--auth-button-hover); border-color: var(--auth-button-hover); }
+:root:root .signal-auth .auth-submit:disabled { opacity: .6; }
+:root:root .signal-auth .auth-error { margin: 0; }
+:root:root .signal-auth .auth-security-note { display: flex; align-items: flex-start; gap: 8px; margin: 0; padding-top: 16px; border-top: 1px solid var(--auth-border); color: var(--auth-muted); font-size: 13px; }
+:root:root .signal-auth .auth-switch-copy { justify-self: start; padding: 0; border: 0; background: transparent; color: var(--auth-muted); font-size: 13px; text-decoration: underline; text-underline-offset: 3px; }
+:root:root .signal-auth .workspace-role-list { display: grid; gap: 10px; }
+:root:root .signal-auth .workspace-role-list button {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; align-items: center; min-height: 72px; padding: 14px 16px;
+  border: 1px solid var(--auth-border-strong); border-radius: 12px; background: var(--auth-surface); color: var(--auth-text); text-align: left;
+}
+:root:root .signal-auth .workspace-role-list button:hover { border-color: var(--auth-accent); }
+:root:root .signal-auth .workspace-role-list strong { font: 800 17px/1.2 var(--ss-font-display); }
+:root:root .signal-auth .workspace-role-list span { grid-column: 1; color: var(--auth-muted); font-size: 13px; }
+:root:root .signal-auth .workspace-role-list svg { grid-column: 2; grid-row: 1 / span 2; color: var(--auth-accent); }
+.signal-auth button:focus-visible, .signal-auth input:focus-visible { outline: 3px solid #39a873; outline-offset: 2px; }
+
+/* ------------------------------------------------------------- animation */
+@keyframes auth-dot-pass {
+  0% { left: -4%; opacity: 0; background: var(--auth-hero-muted); }
+  8% { opacity: .9; }
+  51% { background: var(--auth-hero-muted); }
+  55% { background: var(--auth-hero-accent); }
+  92% { opacity: .9; }
+  100% { left: 104%; opacity: 0; background: var(--auth-hero-accent); }
+}
+@keyframes auth-dot-held {
+  0% { left: -4%; opacity: 0; background: var(--auth-hero-muted); transform: scale(1); }
+  8% { opacity: .9; }
+  50% { left: calc(52% - 10px); background: var(--auth-hero-muted); transform: scale(1); }
+  56% { left: calc(52% - 10px); background: var(--auth-held); transform: scale(1.5); box-shadow: 0 0 12px rgba(240, 163, 92, .7); opacity: 1; }
+  85% { left: calc(52% - 10px); background: var(--auth-held); transform: scale(1.3); opacity: 1; }
+  100% { left: calc(52% - 10px); background: var(--auth-held); transform: scale(1); opacity: 0; }
+}
+@keyframes auth-gate { 0%, 100% { opacity: .6; box-shadow: 0 0 0 rgba(127, 220, 174, 0); } 50% { opacity: 1; box-shadow: 0 0 16px rgba(127, 220, 174, .55); } }
+@keyframes auth-travel { from { left: 0%; } to { left: 100%; } }
+@keyframes auth-step { 0%, 33% { opacity: 1; } 34%, 100% { opacity: .45; } }
+
+@media (max-width: 1100px) { .signal-filter { display: none; } }
+@media (max-width: 760px) {
+  .signal-auth-hero { gap: 28px; }
+  .signal-steps-wrap { display: none; }
+  .signal-auth-panel { flex-direction: column; align-items: stretch; gap: 8px; padding-top: 14px; }
+  .signal-theme-toggle { position: static; align-self: flex-end; }
+  .signal-auth-inner { align-self: center; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .signal-filter-field > i, .signal-filter-gate, .signal-steps-track i, .signal-steps li { animation: none; }
+  .signal-filter-field > i { opacity: .9; left: 30%; }
+  .signal-filter-field > i.held { left: calc(52% - 10px); background: var(--auth-held); }
+}

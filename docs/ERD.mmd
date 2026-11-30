@@ -1,26 +1,86 @@
 erDiagram
-    USERS ||--o{ COMMENTS : authors
+    USERS ||--o{ PAGE_MEMBERSHIPS : receives
+    PAGES ||--o{ PAGE_MEMBERSHIPS : grants
+    USERS ||--o{ PAGE_MEMBERSHIPS : creates
+
+    PAGES ||--o{ PAGE_IMPORTS : imports
+    PAGES ||--o{ COMMENTS : receives
+    USERS o|--o{ COMMENTS : authors_internal
+    EXTERNAL_AUTHORS o|--o{ COMMENTS : authors_external
+
     COMMENTS ||--o{ COMMENT_VERSIONS : has
     COMMENT_VERSIONS ||--o{ PREDICTIONS : evaluated_by
     MODEL_RELEASES ||--o{ PREDICTIONS : records
     PREDICTIONS ||--o{ ROUTING_DECISIONS : produces
     POLICY_VERSIONS ||--o{ ROUTING_DECISIONS : applies
+    PAGES ||--o{ POLICY_VERSIONS : owns
+
+    COMMENTS ||--o{ ANALYSIS_JOBS : processes
     COMMENTS ||--o{ MODERATION_CASES : may_create
-    MODERATION_CASES ||--o{ MODERATION_DECISIONS : decided_by
-    MODERATION_DECISIONS ||--o{ APPEALS : challenged_by
+    USERS o|--o{ MODERATION_CASES : assigned_moderator
+    MODERATION_CASES ||--o{ MODERATION_DECISIONS : records
+    USERS ||--o{ MODERATION_DECISIONS : decides
+    MODERATION_DECISIONS ||--o| APPEALS : appealed_once
+    USERS ||--o{ APPEALS : submits
+    USERS o|--o{ APPEALS : assigned_reviewer
+    APPEALS o|--o| MODERATION_DECISIONS : resolved_by
+
     MODERATION_CASES ||--o{ BRIEF_JOBS : requests
     BRIEF_JOBS ||--o| MODERATOR_BRIEFS : results_in
     COMMENTS ||--o{ AUDIT_EVENTS : traced_in
-    COMMENTS ||--o{ ANALYSIS_JOBS : processes
+    USERS o|--o{ AUDIT_EVENTS : acts
 
     USERS {
       uuid id PK
-      string role
+      string email UK
+      string display_name
+      string password_hash
       string account_status
+      bool must_change_password
+    }
+    PAGES {
+      uuid id PK
+      string name
+      string platform_type
+      string source_reference
+      string access_mode
+      string status
+      datetime initial_imported_at
+    }
+    PAGE_MEMBERSHIPS {
+      uuid id PK
+      uuid user_id FK
+      uuid page_id FK
+      string role
+      string membership_status
+      string moderator_kind
+      uuid created_by FK
+      datetime created_at
+    }
+    PAGE_IMPORTS {
+      uuid id PK
+      uuid page_id FK
+      string import_type
+      string status
+      int imported_count
+      datetime started_at
+      datetime completed_at
+    }
+    EXTERNAL_AUTHORS {
+      uuid id PK
+      string platform_type
+      string external_user_id
+      string display_name
+      string profile_reference
     }
     COMMENTS {
       uuid id PK
+      uuid page_id FK
       uuid author_id FK
+      uuid external_author_id FK
+      string source
+      string external_comment_id
+      string external_object_id
       string visibility
       uuid current_version_id FK
       int row_version
@@ -48,6 +108,7 @@ erDiagram
     }
     POLICY_VERSIONS {
       string id PK
+      uuid page_id FK
       json rules
       string checksum
     }
@@ -68,6 +129,7 @@ erDiagram
     MODERATION_CASES {
       uuid id PK
       uuid comment_id FK
+      uuid assigned_moderator_id FK
       string status
       string source
       int row_version
@@ -77,15 +139,21 @@ erDiagram
       uuid id PK
       uuid case_id FK
       uuid moderator_id FK
+      uuid appeal_id FK
       string action
       text reason
       uuid supersedes_id FK
+      datetime created_at
     }
     APPEALS {
       uuid id PK
-      uuid decision_id FK
+      uuid decision_id FK_UK
       uuid author_id FK
+      uuid assigned_reviewer_id FK
+      uuid resolved_decision_id FK
       string status
+      text reason
+      datetime created_at
     }
     BRIEF_JOBS {
       uuid id PK
@@ -102,7 +170,17 @@ erDiagram
     AUDIT_EVENTS {
       uuid id PK
       uuid comment_id FK
-      uuid actor_id
+      uuid actor_id FK
       string event
       datetime created_at
     }
+
+%% Constraints to enforce in the database/service:
+%% - PAGE_MEMBERSHIPS permits multiple roles for a user on a Page; unique(user_id, page_id, role).
+%% - At most one active PRIMARY Moderator membership per Page.
+%% - Each COMMENT has exactly one of author_id or external_author_id.
+%% - Imported comments are idempotent by unique(page_id, source, external_comment_id).
+%% - EXTERNAL_AUTHORS are unique by (platform_type, external_user_id).
+%% - APPEALS.decision_id is unique: one appeal per moderation decision.
+%% - Appeal reviewer must differ from the original decision's moderator and the comment author.
+%% - Community Admin needs a separate Moderator membership to access queues or decide cases.

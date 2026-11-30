@@ -31,8 +31,19 @@ Phải phân biệt **analysis status** (có inference hay chưa) và **content 
 
 ## E. Appeal
 
+- Mỗi moderation decision nhận tối đa một appeal, do Author của comment gửi.
 - `SUBMITTED` → `UNDER_REVIEW` → `ACCEPTED` hoặc `REJECTED`.
-- Appeal gắn decision_id đã có; ACCEPT cần moderation decision mới, không overwrite/xóa decision cũ.
+- Nếu chưa có Moderator khác được phân công, appeal ở `WAITING_FOR_REVIEWER`; Community Admin nhận thông báo và phải phân công một Moderator khác.
+- Người xử lý appeal không được là Moderator đã đưa ra quyết định gốc hoặc là Author của comment.
+- Appeal gắn `decision_id` đã có; kết quả review tạo moderation decision mới, không ghi đè/xóa quyết định cũ.
+- Bình luận từ external commenter của YouTube không thể gửi appeal qua SafeSpace Author workspace; người đó dùng quy trình của YouTube.
+
+## F. YouTube Page import
+
+- Community Admin tạo một Page trong SafeSpace và liên kết nguồn YouTube.
+- Import ban đầu tạo comment records trong SafeSpace; danh tính người bình luận được lưu như external identity, không tạo SafeSpace User.
+- Comment đã import đi qua cùng luồng phân tích và moderation như comment khác. Quyết định được lưu tại SafeSpace.
+- Trong thiết kế hiện tại, không có đồng bộ liên tục hoặc tự ghi thao tác ẩn/ban ngược lên YouTube. Moderator có thể xuất danh sách các case đã có quyết định cuối để xử lý thủ công.
 
 ## Invariants cần enforce
 
@@ -41,5 +52,6 @@ Phải phân biệt **analysis status** (có inference hay chưa) và **content 
 3. Backend áp dụng compare-and-set trên version; output trễ từ AI không ghi đè quyết định người.
 4. Hành động lặp cùng idempotency key + body không tạo side effect lần hai; key trùng và body khác → conflict.
 5. Queue từ trạng thái database; không lấy từ log/bộ nhớ worker.
+6. Moderator không thể quyết định comment do chính họ tạo; appeal phải do Moderator khác xử lý.
 
 **OPEN:** quyền phê duyệt comment có analysis FAILED (DEC-06) và chính sách PUBLISHED→HELD khi user report.

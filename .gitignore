@@ -76,6 +76,7 @@ pnpm-debug.log*
 Thumbs.db
 
 # Keep model binaries out of Git regardless of which folder they use.
+backend/models/hatebert-jigsaw/
 *.safetensors
 *.pt
 *.pth

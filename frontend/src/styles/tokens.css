@@ -1,0 +1,198 @@
+/*
+ * SafeSpace design tokens v1.
+ *
+ * - Primitives (--ss-ink-*, --ss-mint-*, ...) never change with the theme.
+ * - Semantic tokens (--ss-bg, --ss-text, --ss-brand, ...) switch with
+ *   html[data-theme] (set by the app) or [data-preview-theme] (the static
+ *   /preview pages). Components should only read semantic tokens.
+ * - The brand colour marks identity, primary actions, focus and selection.
+ *   Review state uses the --ss-risk-* and --ss-evidence tokens, always paired
+ *   with a shape (stripe, dot or icon).
+ *
+ * Reference: design-system/safespace/MASTER.md
+ */
+:root {
+  /* Green-tinted neutrals */
+  --ss-ink-0: #ffffff;
+  --ss-ink-25: #f7f9f8;
+  --ss-ink-50: #f1f5f3;
+  --ss-ink-75: #e7efeb;
+  --ss-ink-100: #d5ded9;
+  --ss-ink-150: #c5d2cc;
+  --ss-ink-200: #b3c2bb;
+  --ss-ink-300: #93a69e;
+  --ss-ink-400: #6f837b;
+  --ss-ink-500: #52625c;
+  --ss-ink-600: #3a4b44;
+  --ss-ink-700: #2c3b35;
+  --ss-ink-750: #24312c;
+  --ss-ink-800: #1b2622;
+  --ss-ink-850: #17211d;
+  --ss-ink-900: #111916;
+  --ss-ink-925: #0e1412;
+  --ss-ink-950: #0b0f0e;
+
+  /* Brand mint */
+  --ss-mint-50: #e3f4ea;
+  --ss-mint-100: #cbf3de;
+  --ss-mint-150: #a8ecc8;
+  --ss-mint-200: #b8dfc6;
+  --ss-mint-400: #3ddc97;
+  --ss-mint-600: #0a7f50;
+  --ss-mint-700: #12583a;
+  --ss-mint-750: #2f5c47;
+  --ss-mint-900: #13291f;
+  --ss-mint-950: #04170e;
+
+  /* Sidebar pine (same in both themes) */
+  --ss-pine-50: #e4f4eb;
+  --ss-pine-200: #b1c9bf;
+  --ss-pine-700: #365447;
+  --ss-pine-800: #234639;
+  --ss-pine-950: #102a23;
+
+  /* Review states */
+  --ss-coral-300: #ff7a6b;
+  --ss-coral-700: #b93a2a;
+  --ss-amber-300: #f3b04b;
+  --ss-amber-700: #8a5300;
+  --ss-sky-300: #7fb5f5;
+  --ss-sky-700: #2459a8;
+  --ss-violet-300: #b49cff;
+  --ss-violet-700: #6342c9;
+
+  /* Shared Vietnamese UI typeface; monospace remains for identifiers and code. */
+  --ss-font-display: 'Be Vietnam Pro', 'Segoe UI', system-ui, sans-serif;
+  --ss-font-body: var(--ss-font-display);
+  --ss-font-mono: 'JetBrains Mono', 'Cascadia Mono', Consolas, ui-monospace, monospace;
+  --ss-text-xs: 12px;
+  --ss-text-sm: 13px;
+  --ss-text-md: 15px;
+  --ss-text-lg: 17px;
+  --ss-text-xl: 22px;
+  --ss-text-2xl: 30px;
+  --ss-text-3xl: 44px;
+  --ss-leading-tight: 1.2;
+  --ss-leading-normal: 1.5;
+
+  /* Shape */
+  --ss-radius-chip: 6px;
+  --ss-radius-control: 10px;
+  --ss-radius-panel: 14px;
+  --ss-radius-pill: 999px;
+  --ss-control-height: 40px;
+  --ss-touch-target: 44px;
+
+  /* Spacing (4px grid) */
+  --ss-space-1: 4px;
+  --ss-space-2: 8px;
+  --ss-space-3: 12px;
+  --ss-space-4: 16px;
+  --ss-space-5: 20px;
+  --ss-space-6: 24px;
+  --ss-space-8: 32px;
+  --ss-space-12: 48px;
+  --ss-space-16: 64px;
+
+  /* Motion: feedback for hover/press/focus, state for items entering or leaving. */
+  --ss-dur-feedback: 140ms;
+  --ss-dur-state: 260ms;
+  --ss-dur-story: 3200ms;
+  --ss-ease-out: cubic-bezier(.2, .8, .2, 1);
+  --ss-ease-in-out: cubic-bezier(.65, 0, .35, 1);
+}
+
+/* Dark is the default theme. */
+:root,
+:root[data-theme='dark'],
+[data-preview-theme='dark'] {
+  color-scheme: dark;
+  --ss-bg: var(--ss-ink-950);
+  --ss-surface: var(--ss-ink-900);
+  --ss-raised: var(--ss-ink-850);
+  --ss-inset: var(--ss-ink-925);
+  --ss-hover: var(--ss-ink-800);
+  --ss-line: var(--ss-ink-750);
+  --ss-line-strong: var(--ss-ink-600);
+  --ss-text: var(--ss-ink-75);
+  --ss-text-secondary: var(--ss-ink-150);
+  --ss-text-muted: var(--ss-ink-300);
+  --ss-text-subtle: var(--ss-ink-400);
+
+  --ss-brand: var(--ss-mint-400);
+  --ss-on-brand: var(--ss-mint-950);
+  --ss-brand-soft: var(--ss-mint-900);
+  --ss-brand-line: var(--ss-mint-750);
+  --ss-brand-text: var(--ss-mint-100);
+  --ss-focus: var(--ss-mint-400);
+
+  --ss-risk-high: var(--ss-coral-300);
+  --ss-risk-mid: var(--ss-amber-300);
+  --ss-risk-low: var(--ss-sky-300);
+  --ss-evidence: var(--ss-violet-300);
+
+  --ss-shadow-sm: 0 1px 2px rgb(0 0 0 / 25%);
+  --ss-shadow-md: 0 8px 24px rgb(0 0 0 / 18%);
+  --ss-shadow-lg: 0 16px 40px rgb(0 0 0 / 28%);
+  --ss-overlay: rgb(4 8 6 / 60%);
+}
+
+:root[data-theme='light'],
+[data-preview-theme='light'] {
+  color-scheme: light;
+  --ss-bg: var(--ss-ink-50);
+  --ss-surface: var(--ss-ink-0);
+  --ss-raised: var(--ss-ink-25);
+  --ss-inset: var(--ss-ink-50);
+  --ss-hover: var(--ss-ink-75);
+  --ss-line: var(--ss-ink-100);
+  --ss-line-strong: var(--ss-ink-200);
+  --ss-text: var(--ss-ink-950);
+  --ss-text-secondary: var(--ss-ink-700);
+  --ss-text-muted: var(--ss-ink-500);
+  --ss-text-subtle: var(--ss-ink-400);
+
+  --ss-brand: var(--ss-mint-600);
+  --ss-on-brand: var(--ss-ink-0);
+  --ss-brand-soft: var(--ss-mint-50);
+  --ss-brand-line: var(--ss-mint-200);
+  --ss-brand-text: var(--ss-mint-700);
+  --ss-focus: var(--ss-mint-600);
+
+  --ss-risk-high: var(--ss-coral-700);
+  --ss-risk-mid: var(--ss-amber-700);
+  --ss-risk-low: var(--ss-sky-700);
+  --ss-evidence: var(--ss-violet-700);
+
+  --ss-shadow-sm: 0 1px 2px rgb(16 40 30 / 6%);
+  --ss-shadow-md: 0 8px 22px rgb(16 40 30 / 6%);
+  --ss-shadow-lg: 0 16px 40px rgb(16 40 30 / 10%);
+  --ss-overlay: rgb(16 29 24 / 35%);
+}
+
+/*
+ * Tokens that derive from a semantic colour are declared on every element that
+ * switches theme, so they recompute against that element's palette.
+ */
+:root,
+[data-preview-theme] {
+  --ss-risk-high-soft: color-mix(in srgb, var(--ss-risk-high) 14%, transparent);
+  --ss-risk-mid-soft: color-mix(in srgb, var(--ss-risk-mid) 14%, transparent);
+  --ss-risk-low-soft: color-mix(in srgb, var(--ss-risk-low) 14%, transparent);
+  --ss-evidence-soft: color-mix(in srgb, var(--ss-evidence) 12%, transparent);
+
+  /* The workspace sidebar keeps its pine identity in both themes. */
+  --ss-sidebar: var(--ss-pine-950);
+  --ss-sidebar-active: var(--ss-pine-800);
+  --ss-sidebar-line: var(--ss-pine-700);
+  --ss-sidebar-text: var(--ss-pine-50);
+  --ss-sidebar-muted: var(--ss-pine-200);
+  --ss-sidebar-accent: var(--ss-mint-150);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --ss-dur-feedback: 0ms;
+    --ss-dur-state: 0ms;
+  }
+}
