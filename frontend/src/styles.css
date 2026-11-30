@@ -3547,8 +3547,8 @@ html[data-theme='dark'] .managed-role.managed-role-moderator.is-primary-moderato
 .community-admin-page-count,
 .community-admin-primary-page {
   box-sizing: border-box;
-  width: 118px;
-  min-width: 118px;
+  width: 150px;
+  min-width: 150px;
   height: 42px;
   min-height: 42px;
 }
@@ -3559,5 +3559,10 @@ html[data-theme='dark'] .managed-role.managed-role-moderator.is-primary-moderato
   padding: 0 8px;
 }
 .community-admin-page-count strong { flex: 0 0 auto; font-size: 22px; line-height: 1; }
-.community-admin-page-count span { min-width: 0; font-size: 9px; line-height: 1.15; }
+.community-admin-page-count span { min-width: 0; font-size: 11px; line-height: 1.15; }
 .community-admin-primary-page { padding-inline: 10px; }
+@media (max-width: 560px) {
+  .community-admin-page-count,
+  .community-admin-primary-page { width: 136px; min-width: 136px; }
+  .community-admin-page-count span { font-size: 10px; }
+}
