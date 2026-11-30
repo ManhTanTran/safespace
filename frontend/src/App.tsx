@@ -413,7 +413,7 @@ function WorkspaceChooser({ user, onChoose, onLogout }: { user: AuthUser; onChoo
   const labels: Record<AuthUser['role'], { name: string; description: string }> = {
     author: { name: 'Author', description: 'Chọn Page để bình luận và theo dõi xử lý.' },
     moderator: { name: 'Moderator', description: 'Mở hàng đợi kiểm duyệt của các Page được giao.' },
-    community_admin: { name: 'Community Admin', description: 'Tạo Page, quản lý thành viên và phân công.' },
+    community_admin: { name: 'Community Admin', description: 'Quản lý tài khoản Moderator và phân công vào Page.' },
   };
   return <AuthShell label="Chọn khu vực làm việc"><div className="auth-heading"><p className="auth-eyebrow">XIN CHÀO, {user.display_name.toLocaleUpperCase('vi-VN')}</p><h1>Chọn khu vực</h1><p>Tài khoản của bạn có nhiều quyền trên các Page.</p></div><div className="workspace-role-list">{(user.roles ?? [user.role]).map((role) => <button type="button" key={role} onClick={() => onChoose(role)}><strong>{labels[role].name}</strong><span>{labels[role].description}</span><ArrowUpRight size={16} /></button>)}</div><button type="button" className="auth-switch-copy" onClick={onLogout}>Đăng xuất</button></AuthShell>;
 }
