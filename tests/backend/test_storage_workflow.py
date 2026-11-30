@@ -30,6 +30,7 @@ def test_flagged_comment_is_held_then_can_be_published_by_a_human(tmp_path):
         case_id=case["case_id"],
         action="APPROVE",
         reason="Allowed after human review",
+        explanation="Đã xem lại ngữ cảnh và cho phép hiển thị.",
         expected_version=case["row_version"],
     )
 
