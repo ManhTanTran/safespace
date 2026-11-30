@@ -3546,23 +3546,25 @@ html[data-theme='dark'] .managed-role.managed-role-moderator.is-primary-moderato
 /* Make the page count prominent while keeping the create action compact. */
 .community-admin-page-count {
   box-sizing: border-box;
-  width: 250px;
-  min-width: 250px;
+  width: max-content;
+  min-width: 0;
+  max-width: 100%;
   height: 42px;
   min-height: 42px;
 }
 .community-admin-page-count {
   display: flex;
   align-items: center;
-  gap: 9px;
-  padding: 0 10px;
+  gap: 8px;
+  padding: 0 12px;
+  font-family: var(--ss-font-body);
 }
-.community-admin-page-count strong { flex: 0 0 auto; font-size: 22px; line-height: 1; }
-.community-admin-page-count span { min-width: 0; font-size: 22px; font-weight: 700; line-height: 1; white-space: nowrap; }
-.community-admin-primary-page { width: auto; min-width: 0; padding-inline: 14px; font-size: 13px; }
+.community-admin-page-count strong { flex: 0 0 auto; font-size: 16px; line-height: 1; }
+.community-admin-page-count span { min-width: 0; font-size: 16px; font-weight: 650; line-height: 1; white-space: nowrap; }
+.community-admin-primary-page { width: fit-content; min-width: 0; padding-inline: 14px; font-size: 13px; }
 @media (max-width: 560px) {
-  .community-admin-page-count { width: auto; min-width: 0; flex: 1 1 0; padding-inline: 7px; gap: 6px; }
+  .community-admin-page-count { width: max-content; min-width: 0; padding-inline: 10px; gap: 7px; }
   .community-admin-page-count strong,
-  .community-admin-page-count span { font-size: clamp(18px, 5vw, 22px); }
+  .community-admin-page-count span { font-size: clamp(14px, 4.5vw, 16px); }
   .community-admin-primary-page { flex: 0 0 auto; padding-inline: 12px; }
 }
