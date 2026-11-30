@@ -436,7 +436,6 @@ export function AdminWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUse
                 {showCreateModerator ? 'Đóng form' : 'Tạo Moderator'}
               </button>}
               {activeTab === 'pages' && <button type="button" className="community-admin-primary community-admin-primary-page" aria-expanded={showCreatePage} onClick={() => setShowCreatePage((open) => !open)}>
-                {showCreatePage ? <ChevronUp size={16} aria-hidden="true" /> : <Plus size={16} aria-hidden="true" />}
                 {showCreatePage ? 'Thu gọn' : 'Tạo Page'}
               </button>}
             </div>

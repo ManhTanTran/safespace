@@ -3543,25 +3543,26 @@ html[data-theme='dark'] .managed-role.managed-role-moderator.is-primary-moderato
   .author-sidebar-page-picker-trigger > svg:last-child, .author-page-write-button, .author-page-view-nav button { transition: none; }
 }
 
-/* Keep the managed-page count visually balanced with its adjacent action. */
-.community-admin-page-count,
-.community-admin-primary-page {
+/* Make the page count prominent while keeping the create action compact. */
+.community-admin-page-count {
   box-sizing: border-box;
-  width: 150px;
-  min-width: 150px;
+  width: 250px;
+  min-width: 250px;
   height: 42px;
   min-height: 42px;
 }
 .community-admin-page-count {
   display: flex;
   align-items: center;
-  gap: 7px;
-  padding: 0 8px;
+  gap: 9px;
+  padding: 0 10px;
 }
 .community-admin-page-count strong { flex: 0 0 auto; font-size: 22px; line-height: 1; }
-.community-admin-page-count span { min-width: 0; font-size: 12px; font-weight: 600; line-height: 1.15; }
-.community-admin-primary-page { padding-inline: 10px; font-size: 12px; }
+.community-admin-page-count span { min-width: 0; font-size: 22px; font-weight: 700; line-height: 1; white-space: nowrap; }
+.community-admin-primary-page { width: auto; min-width: 0; padding-inline: 14px; font-size: 13px; }
 @media (max-width: 560px) {
-  .community-admin-page-count,
-  .community-admin-primary-page { width: 136px; min-width: 136px; }
+  .community-admin-page-count { width: auto; min-width: 0; flex: 1 1 0; padding-inline: 7px; gap: 6px; }
+  .community-admin-page-count strong,
+  .community-admin-page-count span { font-size: clamp(18px, 5vw, 22px); }
+  .community-admin-primary-page { flex: 0 0 auto; padding-inline: 12px; }
 }
