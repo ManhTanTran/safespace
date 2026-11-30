@@ -1,8 +1,10 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { AlertTriangle, Check, ChevronDown, Globe2, KeyRound, LogOut, Moon, Plus, Search, ShieldCheck, Sun, UserPlus, Users, X } from 'lucide-react';
+import { AlertTriangle, Check, ChevronDown, Crown, Globe2, KeyRound, LockKeyhole, LogOut, Moon, Plus, Search, ShieldCheck, Sun, UserPlus, Users, X } from 'lucide-react';
 import { apiFetch, THEME_STORAGE_KEY, userInitials, type AuthUser } from './AuthWorkspace';
 
 type PageMembership = {
+  user_id?: string;
+  display_name?: string;
   page_id: string;
   page_name: string;
   platform: string;
@@ -440,13 +442,18 @@ export function AdminWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUse
                     const expanded = expandedPageId === page.page_id;
                     const moderatorMembers = page.members?.filter((member) => member.role === 'moderator') ?? [];
                     const activeModerators = moderatorMembers.filter((member) => member.status === 'active');
+                    const primaryModerator = activeModerators.find((member) => Boolean(member.is_primary_moderator));
                     const draft = pageDrafts[page.page_id] ?? { name: page.name, external_id: page.external_id ?? '', access_mode: page.access_mode ?? 'open', policy_text: page.policy_text ?? '' };
-                    return <article className={`admin-page-card${expanded ? ' is-expanded' : ''}`} key={page.page_id}>
+                    return <article className={`admin-page-card admin-page-platform-${page.platform}${expanded ? ' is-expanded' : ''}`} key={page.page_id}>
                       <div className="admin-page-card-head">
-                        <span className={`admin-page-icon ${page.platform}`}><Globe2 size={17} aria-hidden="true" /></span>
+                        <span className="admin-page-icon"><Globe2 size={17} aria-hidden="true" /></span>
                         <span className="admin-page-card-title"><strong>{page.name}</strong><small>{PLATFORM_LABELS[page.platform] || page.platform}{page.external_id ? ` · ${page.external_id}` : ''}</small></span>
-                        <span className={`admin-page-access ${page.access_mode === 'locked' ? 'is-locked' : ''}`}><i aria-hidden="true" />{page.access_mode === 'locked' ? 'Cần duyệt' : 'Mở'}</span>
-                        <span className="admin-page-mod-count">{activeModerators.length} Moderator</span>
+                        <span className={`admin-page-access ${page.access_mode === 'locked' ? 'is-locked' : ''}`}>{page.access_mode === 'locked' ? <LockKeyhole size={13} aria-hidden="true" /> : <Users size={13} aria-hidden="true" />}{page.access_mode === 'locked' ? 'Cần duyệt' : 'Mở'}</span>
+                        <span className={`admin-page-primary-moderator${primaryModerator ? '' : ' is-unassigned'}`}>
+                          <Crown size={14} aria-hidden="true" />
+                          <span><small>Moderator chính</small><strong>{primaryModerator?.display_name || 'Chưa chỉ định'}</strong></span>
+                        </span>
+                        <span className="admin-page-mod-count"><strong>{activeModerators.length}</strong><small>Moderator</small></span>
                         <button type="button" className="admin-page-expand" aria-expanded={expanded} onClick={() => setExpandedPageId(expanded ? null : page.page_id)}>{expanded ? 'Thu gọn' : 'Quản lý Page'}<ChevronDown size={15} aria-hidden="true" /></button>
                       </div>
                       {expanded && <div className="admin-page-editor">
@@ -508,8 +515,8 @@ export function AdminWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUse
                       </div>
                       <div className="moderator-admin-assignments">
                         <span className="moderator-admin-assignment-label">Page phụ trách</span>
-                        {memberships.length ? <div className="moderator-admin-page-tags">{memberships.map((membership) => <span className={'moderator-admin-page-tag' + (membership.status !== 'active' ? ' is-pending' : '')} key={membership.page_id}>
-                          <span className="moderator-admin-page-name"><small>{PLATFORM_LABELS[membership.platform] || membership.platform}</small><strong>{membership.page_name}</strong>{Boolean(membership.is_primary_moderator) && membership.status === 'active' && <em>Chính</em>}</span>
+                        {memberships.length ? <div className="moderator-admin-page-tags">{memberships.map((membership) => <span className={`moderator-admin-page-tag platform-${membership.platform}${membership.status !== 'active' ? ' is-pending' : ''}${Boolean(membership.is_primary_moderator) && membership.status === 'active' ? ' is-primary' : ''}`} key={membership.page_id}>
+                          <span className="moderator-admin-page-name"><small>{PLATFORM_LABELS[membership.platform] || membership.platform}</small><strong>{membership.page_name}</strong>{Boolean(membership.is_primary_moderator) && membership.status === 'active' && <em><Crown size={10} aria-hidden="true" />Chính</em>}</span>
                           <button type="button" onClick={() => void removeAssignment(membership.page_id, account, membership)} aria-label={'Gỡ ' + account.display_name + ' khỏi Page ' + membership.page_name} title={'Gỡ khỏi ' + membership.page_name}><X size={13} aria-hidden="true" /></button>
                         </span>)}</div> : <span className="moderator-admin-unassigned">Chưa được phân công vào Page</span>}
                       </div>
