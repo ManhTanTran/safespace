@@ -19,7 +19,7 @@ from .local_env import load_local_env
 load_local_env()
 
 from .storage import SafeSpaceStore
-from .auth import AUTH, SESSION_LIFETIME
+from .auth import AUTH, DEFAULT_MODERATOR_TEMP_PASSWORD, SESSION_LIFETIME
 from .openrouter_client import OpenRouterClient
 from .model_tests import get_model_test, start_model_test
 
@@ -83,8 +83,11 @@ class SafeSpaceRequestHandler(BaseHTTPRequestHandler):
         morsel = cookie.get("safespace_session")
         return morsel.value if morsel else None
 
-    def _current_user(self) -> dict[str, Any] | None:
-        return AUTH.user_for_token(self._session_token())
+    def _current_user(self, *, allow_password_setup: bool = False) -> dict[str, Any] | None:
+        user = AUTH.user_for_token(self._session_token())
+        if user and user.get("must_change_password") and not allow_password_setup:
+            return None
+        return user
 
     def _require_role(self, role: str, page_id: str | None = None) -> dict[str, Any] | None:
         user = self._current_user()
@@ -180,7 +183,7 @@ class SafeSpaceRequestHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/auth/me":
-            user = self._current_user()
+            user = self._current_user(allow_password_setup=True)
             if user is None:
                 self._send_json(401, {"code": "AUTH_REQUIRED", "message": "Chưa đăng nhập."})
                 return
@@ -491,11 +494,11 @@ class SafeSpaceRequestHandler(BaseHTTPRequestHandler):
             if not self._require_trusted_origin():
                 return
             result = AUTH.login(
-                email=str(body.get("email", "")),
+                email=str(body.get("identifier") or body.get("email", "")),
                 password=str(body.get("password", "")),
             )
             if result is None:
-                self._send_json(401, {"code": "INVALID_CREDENTIALS", "message": "Email hoặc mật khẩu chưa đúng."})
+                self._send_json(401, {"code": "INVALID_CREDENTIALS", "message": "Email, tên tài khoản hoặc mật khẩu chưa đúng."})
                 return
             user, token = result
             self._set_session_cookie(token)
@@ -505,7 +508,7 @@ class SafeSpaceRequestHandler(BaseHTTPRequestHandler):
         if path == "/api/auth/change-password":
             if not self._require_trusted_origin():
                 return
-            user = self._current_user()
+            user = self._current_user(allow_password_setup=True)
             if user is None:
                 self._send_json(401, {"code": "AUTH_REQUIRED", "message": "Vui lòng đăng nhập lại."})
                 return
@@ -762,11 +765,13 @@ class SafeSpaceRequestHandler(BaseHTTPRequestHandler):
             page_id = str(body.get("page_id", ""))
             if self._require_role("community_admin", page_id) is None:
                 return
-            temporary_password = secrets.token_urlsafe(12)
+            username = str(body.get("username", "")).strip()
+            temporary_password = DEFAULT_MODERATOR_TEMP_PASSWORD
             try:
                 user = AUTH.create_account(
-                    email=str(body.get("email", "")),
-                    display_name=str(body.get("display_name", "")),
+                    email=f"{username.lower()}@moderator.safespace.local",
+                    username=username,
+                    display_name=str(body.get("display_name") or username),
                     password=temporary_password,
                     role="moderator",
                     must_change_password=True,
@@ -778,7 +783,7 @@ class SafeSpaceRequestHandler(BaseHTTPRequestHandler):
                 return
             except Exception as exc:
                 if "UNIQUE constraint failed" in str(exc):
-                    self._send_json(409, {"code": "EMAIL_EXISTS", "message": "Email này đã có tài khoản SafeSpace."})
+                    self._send_json(409, {"code": "USERNAME_EXISTS", "message": "Tên tài khoản này đã được sử dụng."})
                     return
                 raise
             self._send_json(201, {"user": AUTH.user_by_id(user["user_id"]), "temporary_password": temporary_password})

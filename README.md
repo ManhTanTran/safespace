@@ -26,7 +26,7 @@
 
 ## Clone và chạy SafeSpace (Windows)
 
-Repository hiện được giữ ở chế độ Private; người dùng cần được cấp quyền GitHub trước khi clone. Luồng UI theo Page có Author, Moderator và Community Admin. Không có tài khoản hoặc mật khẩu mặc định.
+Repository hiện được giữ ở chế độ Private; người dùng cần được cấp quyền GitHub trước khi clone. Luồng UI theo Page có Author, Moderator và Community Admin. Backend local tự khởi tạo Community Admin `admin@gmail.com` với mật khẩu ban đầu `1234567890`; Moderator do Admin tạo có mật khẩu tạm `123456` và phải đổi ở lần đăng nhập đầu tiên. Chi tiết ở [hướng dẫn backend](backend/README.md).
 
 ```powershell
 git clone --branch codex/user-auth-workspace https://github.com/ManhTanTran/safespace.git

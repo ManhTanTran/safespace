@@ -31,6 +31,11 @@ def _format_time(value: datetime) -> str:
 PAGE_ROLES = {"author", "moderator", "community_admin"}
 DEFAULT_YOUTUBE_PAGE = "page-youtube-demo"
 DEFAULT_WEB_PAGE = "page-community-demo"
+DEFAULT_ADMIN_EMAIL = "admin@gmail.com"
+DEFAULT_ADMIN_PASSWORD = "1234567890"
+DEFAULT_ADMIN_NAME = "Admin"
+DEFAULT_MODERATOR_TEMP_PASSWORD = "123456"
+USERNAME_PATTERN = re.compile(r"^[a-zA-Z0-9._-]{3,32}$")
 
 
 def _youtube_video_id(value: str) -> str:
@@ -63,6 +68,7 @@ class AuthStore:
                 CREATE TABLE IF NOT EXISTS auth_users (
                     user_id TEXT PRIMARY KEY,
                     email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                    username TEXT,
                     display_name TEXT NOT NULL,
                     password_hash TEXT NOT NULL,
                     role TEXT NOT NULL CHECK (role IN ('author', 'moderator')),
@@ -120,13 +126,75 @@ class AuthStore:
                 """
             )
             user_columns = {row["name"] for row in conn.execute("PRAGMA table_info(auth_users)").fetchall()}
+            if "username" not in user_columns:
+                conn.execute("ALTER TABLE auth_users ADD COLUMN username TEXT")
             if "must_change_password" not in user_columns:
                 conn.execute("ALTER TABLE auth_users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0")
+            conn.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS idx_auth_users_username ON auth_users(username COLLATE NOCASE) WHERE username IS NOT NULL"
+            )
             page_columns = {row["name"] for row in conn.execute("PRAGMA table_info(pages)").fetchall()}
             if "policy_text" not in page_columns:
                 conn.execute("ALTER TABLE pages ADD COLUMN policy_text TEXT NOT NULL DEFAULT ''")
             self._seed_default_pages(conn)
             self._migrate_legacy_memberships(conn)
+            self._seed_default_admin(conn)
+
+    def _seed_default_admin(self, conn: sqlite3.Connection) -> None:
+        """Create the known local admin once, upgrading the existing first admin if present."""
+        admin = conn.execute(
+            "SELECT user_id FROM auth_users WHERE email = ? COLLATE NOCASE",
+            (DEFAULT_ADMIN_EMAIL,),
+        ).fetchone()
+        if admin is None:
+            admin = conn.execute(
+                """
+                SELECT u.user_id FROM auth_users u
+                JOIN page_memberships m ON m.user_id = u.user_id
+                WHERE m.role = 'community_admin' AND m.status = 'active'
+                ORDER BY u.created_at, u.user_id LIMIT 1
+                """
+            ).fetchone()
+            if admin:
+                user_id = str(admin["user_id"])
+                conn.execute(
+                    """
+                    UPDATE auth_users
+                    SET email = ?, display_name = ?, password_hash = ?, must_change_password = 0
+                    WHERE user_id = ?
+                    """,
+                    (DEFAULT_ADMIN_EMAIL, DEFAULT_ADMIN_NAME, self._hash_password(DEFAULT_ADMIN_PASSWORD), user_id),
+                )
+                conn.execute("DELETE FROM auth_sessions WHERE user_id = ?", (user_id,))
+            else:
+                user_id = f"usr-{uuid.uuid4().hex}"
+                conn.execute(
+                    """
+                    INSERT INTO auth_users
+                        (user_id, email, username, display_name, password_hash, role, created_at, must_change_password)
+                    VALUES (?, ?, NULL, ?, ?, 'author', ?, 0)
+                    """,
+                    (
+                        user_id,
+                        DEFAULT_ADMIN_EMAIL,
+                        DEFAULT_ADMIN_NAME,
+                        self._hash_password(DEFAULT_ADMIN_PASSWORD),
+                        _format_time(_utc_now()),
+                    ),
+                )
+        else:
+            user_id = str(admin["user_id"])
+
+        now = _format_time(_utc_now())
+        for page_id in (DEFAULT_YOUTUBE_PAGE, DEFAULT_WEB_PAGE):
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO page_memberships
+                    (user_id, page_id, role, status, created_at)
+                VALUES (?, ?, 'community_admin', 'active', ?)
+                """,
+                (user_id, page_id, now),
+            )
 
     @staticmethod
     def _seed_default_pages(conn: sqlite3.Connection) -> None:
@@ -188,7 +256,8 @@ class AuthStore:
         return {
             "user_id": str(row["user_id"]),
             "display_name": str(row["display_name"]),
-            "email": str(row["email"]),
+            "email": str(row["username"] or row["email"]),
+            "username": str(row["username"]) if row["username"] else None,
             "role": role,
             "roles": active_roles,
             "memberships": memberships,
@@ -517,7 +586,7 @@ class AuthStore:
         with self._connect() as conn:
             rows = conn.execute(
                 f"""
-                SELECT DISTINCT u.user_id, u.display_name, u.email, u.role,
+                 SELECT DISTINCT u.user_id, u.display_name, u.email, u.username, u.role,
                        u.must_change_password, u.created_at
                 FROM auth_users u JOIN page_memberships m ON m.user_id = u.user_id
                 WHERE m.page_id IN ({placeholders})
@@ -540,7 +609,8 @@ class AuthStore:
                 result.append({
                     "user_id": str(row["user_id"]),
                     "display_name": str(row["display_name"]),
-                    "email": str(row["email"]),
+                    "email": str(row["username"] or row["email"]),
+                    "username": str(row["username"]) if row["username"] else None,
                     "role": str(row["role"]),
                     "created_at": str(row["created_at"]),
                     "must_change_password": bool(row["must_change_password"]),
@@ -588,12 +658,17 @@ class AuthStore:
         with self._connect() as conn:
             rows = conn.execute(
                 """
-                SELECT u.user_id, u.display_name, u.email, m.role, m.status, m.is_primary_moderator
+                SELECT u.user_id, u.display_name, u.email,
+                       u.username, COALESCE(NULLIF(u.username, ''), u.email) AS account_name,
+                       m.role, m.status, m.is_primary_moderator
                 FROM page_memberships m JOIN auth_users u ON u.user_id = m.user_id
                 WHERE m.page_id = ? ORDER BY m.role, m.is_primary_moderator DESC, u.display_name
                 """, (page_id,)
             ).fetchall()
-        return [dict(row) for row in rows]
+        return [
+            {**dict(row), "email": str(row["account_name"]), "username": row["username"]}
+            for row in rows
+        ]
 
     def has_page_membership(self, user_id: str, page_id: str) -> bool:
         with self._connect() as conn:
@@ -635,29 +710,48 @@ class AuthStore:
             return False
 
     @staticmethod
-    def _clean_account(email: str, display_name: str, password: str) -> tuple[str, str]:
+    def _clean_username(username: str | None) -> str | None:
+        if username is None:
+            return None
+        clean_username = username.strip().lower()
+        if not USERNAME_PATTERN.fullmatch(clean_username):
+            raise ValueError("Tên tài khoản cần có 3–32 ký tự gồm chữ, số, dấu chấm, gạch dưới hoặc gạch ngang.")
+        return clean_username
+
+    @staticmethod
+    def _clean_account(
+        email: str, display_name: str, password: str, *, minimum_password_length: int = 10
+    ) -> tuple[str, str]:
         clean_email = (email or "").strip().lower()
         clean_name = " ".join((display_name or "").split())
         if not EMAIL_PATTERN.fullmatch(clean_email) or len(clean_email) > 254:
             raise ValueError("Nhập địa chỉ email hợp lệ.")
         if not 1 <= len(clean_name) <= 80:
             raise ValueError("Tên hiển thị cần có từ 1 đến 80 ký tự.")
-        if len(password or "") < 10 or len(password) > 256:
-            raise ValueError("Mật khẩu cần có từ 10 đến 256 ký tự.")
+        if len(password or "") < minimum_password_length or len(password) > 256:
+            raise ValueError(f"Mật khẩu cần có từ {minimum_password_length} đến 256 ký tự.")
         return clean_email, clean_name
 
     def create_account(
         self, *, email: str, display_name: str, password: str, role: str,
-        must_change_password: bool = False, auto_assign: bool = True,
+        username: str | None = None, must_change_password: bool = False, auto_assign: bool = True,
     ) -> dict[str, Any]:
         if role not in {"author", "moderator"}:
             raise ValueError("Vai trò tài khoản không hợp lệ.")
-        clean_email, clean_name = self._clean_account(email, display_name, password)
+        clean_username = self._clean_username(username)
+        minimum_password_length = 6 if role == "moderator" and must_change_password else 10
+        clean_email, clean_name = self._clean_account(
+            email, display_name, password, minimum_password_length=minimum_password_length
+        )
         user_id = f"usr-{uuid.uuid4().hex}"
         with self._connect() as conn:
+            if clean_username and conn.execute(
+                "SELECT 1 FROM auth_users WHERE username = ? COLLATE NOCASE", (clean_username,)
+            ).fetchone():
+                raise ValueError("Tên tài khoản này đã được sử dụng.")
             conn.execute(
-                "INSERT INTO auth_users (user_id, email, display_name, password_hash, role, created_at, must_change_password) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (user_id, clean_email, clean_name, self._hash_password(password), role, _format_time(_utc_now()), int(must_change_password)),
+                "INSERT INTO auth_users (user_id, email, username, display_name, password_hash, role, created_at, must_change_password) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (user_id, clean_email, clean_username, clean_name, self._hash_password(password), role, _format_time(_utc_now()), int(must_change_password)),
             )
             row = conn.execute("SELECT * FROM auth_users WHERE user_id = ?", (user_id,)).fetchone()
             now = _format_time(_utc_now())
@@ -690,9 +784,17 @@ class AuthStore:
         return self.create_account(email=email, display_name=display_name, password=password, role="author")
 
     def login(self, *, email: str, password: str, role: str | None = None) -> tuple[dict[str, Any], str] | None:
-        clean_email = (email or "").strip().lower()
+        clean_identifier = (email or "").strip().lower()
         with self._connect() as conn:
-            row = conn.execute("SELECT * FROM auth_users WHERE email = ?", (clean_email,)).fetchone()
+            row = conn.execute(
+                """
+                SELECT * FROM auth_users
+                WHERE email = ? COLLATE NOCASE OR username = ? COLLATE NOCASE
+                ORDER BY CASE WHEN email = ? COLLATE NOCASE THEN 0 ELSE 1 END
+                LIMIT 1
+                """,
+                (clean_identifier, clean_identifier, clean_identifier),
+            ).fetchone()
         if row is None or (role and row["role"] != role and not self.has_role(str(row["user_id"]), role)) or not self._verify_password(password or "", row["password_hash"]):
             return None
         token = secrets.token_urlsafe(32)

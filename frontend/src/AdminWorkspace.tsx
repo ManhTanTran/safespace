@@ -3,12 +3,12 @@ import { AlertTriangle, Check, ChevronDown, ChevronUp, FileUp, KeyRound, LayoutG
 import { apiFetch, THEME_STORAGE_KEY, userInitials, type AuthUser } from './AuthWorkspace';
 import { PagePosts } from './PagePosts';
 
-type PageMember = { user_id: string; display_name: string; email: string; role: string; status: string; is_primary_moderator: number };
+type PageMember = { user_id: string; display_name: string; email: string; username?: string | null; role: string; status: string; is_primary_moderator: number };
 type PageRequest = { request_id: string; user_id: string; display_name: string; email: string; created_at: string };
 type PageAppeal = { appeal_id: string; author_user_id: string; comment_author: string; body: string; appeal_reason: string; original_decision: string; original_actor_id: string; assigned_to: string | null; assigned_name: string | null; status: 'PENDING_ASSIGNMENT' | 'ASSIGNED' };
 type ManagedPage = { page_id: string; name: string; platform: string; external_id: string; policy_text: string; access_mode: 'open' | 'locked'; members: PageMember[]; requests: PageRequest[]; appeals: PageAppeal[] };
 type AccountMembership = { page_id: string; page_name: string; platform: string; role: string; status: string; is_primary_moderator: number };
-type Account = { user_id: string; display_name: string; email: string; role: string; created_at: string; must_change_password: boolean; account_status: 'active' | 'pending' | 'no_access'; memberships: AccountMembership[] };
+type Account = { user_id: string; display_name: string; email: string; username?: string | null; role: string; created_at: string; must_change_password: boolean; account_status: 'active' | 'pending' | 'no_access'; memberships: AccountMembership[] };
 type AccountRoleGroup = 'community_admin' | 'moderator' | 'author';
 
 const PLATFORM_LABELS: Record<string, string> = { youtube: 'YouTube', web: 'Website', facebook: 'Facebook', instagram: 'Instagram', tiktok: 'TikTok' };
@@ -65,9 +65,8 @@ export function AdminWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUse
   const [assignPrimaryByPage, setAssignPrimaryByPage] = useState<Record<string, boolean>>({});
   const [newModeratorPrimary, setNewModeratorPrimary] = useState(false);
   const [moderatorName, setModeratorName] = useState('');
-  const [moderatorEmail, setModeratorEmail] = useState('');
   const [provisioningPageId, setProvisioningPageId] = useState('');
-  const [temporaryCredential, setTemporaryCredential] = useState<{ name: string; email: string; password: string } | null>(null);
+  const [temporaryCredential, setTemporaryCredential] = useState<{ name: string; account: string; password: string } | null>(null);
   const [appealReviewers, setAppealReviewers] = useState<Record<string, string>>({});
   const [pagePolicyDrafts, setPagePolicyDrafts] = useState<Record<string, string>>({});
   const [pageSettingsDrafts, setPageSettingsDrafts] = useState<Record<string, { name: string; external_id: string; access_mode: 'open' | 'locked' }>>({});
@@ -247,14 +246,14 @@ export function AdminWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUse
     try {
       const response = await apiFetch('/api/admin/moderators', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ display_name: moderatorName, email: moderatorEmail, page_id: page.page_id, is_primary: newModeratorPrimary }),
+        body: JSON.stringify({ username: moderatorName, display_name: moderatorName, page_id: page.page_id, is_primary: newModeratorPrimary }),
       });
       const payload = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(payload.message || 'Không tạo được tài khoản Moderator.');
-      setTemporaryCredential({ name: payload.user.display_name, email: payload.user.email, password: payload.temporary_password });
+      setTemporaryCredential({ name: payload.user.display_name, account: payload.user.username || payload.user.email, password: payload.temporary_password });
       setNewModeratorPrimary(false);
       setShowCreateModerator(false);
-      setModeratorName(''); setModeratorEmail(''); setNotice('Tài khoản đã tạo. Mật khẩu tạm chỉ hiện trong phiên này; hãy gửi riêng cho Moderator.');
+      setModeratorName(''); setNotice('Tài khoản đã tạo. Mật khẩu tạm chỉ hiện trong phiên này; hãy gửi riêng cho Moderator.');
       await refresh();
     } catch (error) {
       setNotice(error instanceof Error ? error.message : 'Không tạo được tài khoản Moderator.');
@@ -278,7 +277,7 @@ export function AdminWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUse
     });
     const payload = await response.json().catch(() => ({}));
     if (!response.ok) { setNotice(payload.message || 'Không đặt lại được mật khẩu.'); return; }
-    setTemporaryCredential({ name: member.display_name, email: member.email, password: payload.temporary_password });
+    setTemporaryCredential({ name: member.display_name, account: member.username || member.email, password: payload.temporary_password });
     setNotice('Đã tạo mật khẩu tạm mới. Phiên đăng nhập cũ của tài khoản đã bị thu hồi.');
   }
 
@@ -371,7 +370,7 @@ export function AdminWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUse
     const pageExpanded = !collapsedMemberPages[page.page_id];
     const renderMember = (member: PageMember) => <li key={`${member.user_id}-${member.role}`}>
       <span className="managed-member-avatar">{userInitials(member.display_name)}</span>
-      <span className="managed-member-identity"><strong>{member.display_name}</strong><small>{member.email}</small></span>
+      <span className="managed-member-identity"><strong>{member.display_name}</strong><small>{member.username || member.email}</small></span>
       <span className="managed-member-meta">
         <span className={`managed-role managed-role-${member.role}${member.role === 'moderator' && member.status === 'active' && Boolean(member.is_primary_moderator) ? ' is-primary-moderator' : ''}`}>{ROLE_LABELS[member.role] ?? member.role}</span>
         <span className={`membership-status status-${member.status}`}>{member.status === 'active' ? 'Đang hoạt động' : member.status === 'pending' ? 'Chờ duyệt' : 'Từ chối'}</span>
@@ -443,10 +442,9 @@ export function AdminWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUse
             </div>
           </div>
           {activeTab === 'members' && showCreateModerator && <section className="community-admin-panel moderator-create-panel">
-            <div className="community-admin-panel-heading"><div><h2>Tạo tài khoản Moderator</h2><p>Chọn Page mà Moderator sẽ quản lý.</p></div><UserPlus size={18} aria-hidden="true" /></div>
+              <div className="community-admin-panel-heading"><div><h2>Tạo tài khoản Moderator</h2><p>Tạo tên đăng nhập, gán Page và cấp mật khẩu tạm 123456. Moderator phải đổi mật khẩu khi đăng nhập lần đầu.</p></div><UserPlus size={18} aria-hidden="true" /></div>
             <form className="create-moderator-form" onSubmit={(event) => void createModerator(event)}>
-              <label className="managed-form-field">Tên hiển thị<input value={moderatorName} onChange={(event) => setModeratorName(event.target.value)} required maxLength={80} placeholder="Ví dụ: Linh Nguyễn" /></label>
-              <label className="managed-form-field">Email<input type="email" value={moderatorEmail} onChange={(event) => setModeratorEmail(event.target.value)} required maxLength={254} placeholder="ten@example.com" /></label>
+              <label className="managed-form-field">Tên tài khoản<input value={moderatorName} onChange={(event) => setModeratorName(event.target.value)} required minLength={3} maxLength={32} pattern="[A-Za-z0-9._-]{3,32}" title="Dùng 3–32 chữ, số, dấu chấm, gạch dưới hoặc gạch ngang." placeholder="Ví dụ: moderator1" /></label>
               <label className="managed-form-field">Page<select value={newModeratorPageId} onChange={(event) => setNewModeratorPageId(event.target.value)} required><option value="">Chọn Page…</option>{pages.map((page) => <option key={page.page_id} value={page.page_id}>{page.name}</option>)}</select></label>
               <label className="primary-toggle"><input type="checkbox" checked={newModeratorPrimary} onChange={(event) => setNewModeratorPrimary(event.target.checked)} /> Moderator chính</label>
               <button type="submit" disabled={provisioningPageId !== ''}><UserPlus size={14} aria-hidden="true" />{provisioningPageId ? 'Đang tạo…' : 'Tạo tài khoản'}</button>
@@ -459,7 +457,7 @@ export function AdminWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUse
             <div><span><ShieldCheck size={16} /> Kháng nghị chờ phân công</span><strong>{unassignedAppealCount}</strong></div>
           </section>
           {notice && <div className="community-admin-notice community-admin-toast" role="status"><span>{notice}</span><button type="button" onClick={() => setNotice('')} aria-label="Đóng thông báo"><X size={14} aria-hidden="true" /></button></div>}
-          {temporaryCredential && <section className="temporary-credential"><KeyRound size={18} /><div><strong>Tài khoản Moderator mới: {temporaryCredential.name}</strong><p>Email: {temporaryCredential.email} · Mật khẩu tạm: <code>{temporaryCredential.password}</code></p><small>Hãy gửi mật khẩu an toàn. Moderator sẽ phải đổi mật khẩu ngay lần đăng nhập đầu tiên.</small></div><button type="button" onClick={() => setTemporaryCredential(null)} aria-label="Đóng"><Check size={16} /></button></section>}
+          {temporaryCredential && <section className="temporary-credential"><KeyRound size={18} /><div><strong>Tài khoản Moderator: {temporaryCredential.name}</strong><p>Tên tài khoản: <code>{temporaryCredential.account}</code> · Mật khẩu tạm: <code>{temporaryCredential.password}</code></p><small>Moderator phải đổi mật khẩu ngay lần đăng nhập đầu tiên.</small></div><button type="button" onClick={() => setTemporaryCredential(null)} aria-label="Đóng"><Check size={16} /></button></section>}
 
           <section className="community-admin-tab-panel" id="admin-workspace-tab-panel" role="tabpanel" aria-labelledby={activeTab === 'pages' ? 'admin-tab-pages' : 'admin-tab-members'}>
           {attentionCount > 0 && <section className="admin-attention-banner" role="status"><AlertTriangle size={18} aria-hidden="true" /><div><strong>{attentionCount} việc cần xử lý</strong><p>{pendingRequestCount} yêu cầu tham gia · {unassignedAppealCount} kháng nghị chờ phân công. Danh sách tự cập nhật mỗi 15 giây.</p></div><button type="button" onClick={() => setActiveTab('members')}>Mở danh sách</button></section>}

@@ -30,6 +30,7 @@ export type AuthUser = {
   user_id: string;
   display_name: string;
   email: string;
+  username?: string | null;
   role: 'author' | 'moderator' | 'community_admin';
   roles?: ('author' | 'moderator' | 'community_admin')[];
   memberships?: { page_id: string; page_name: string; platform: string; role: 'author' | 'moderator' | 'community_admin'; status: string; is_primary_moderator: number }[];
@@ -167,7 +168,9 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
       const response = await apiFetch(isRegistering ? '/api/auth/register' : '/api/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, password, display_name: displayName }),
+        body: JSON.stringify(isRegistering
+          ? { email, password, display_name: displayName }
+          : { identifier: email, password }),
       });
       const payload = await response.json().catch(() => ({}));
       if (!response.ok || !payload.user) {
@@ -191,7 +194,7 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
       <div className="auth-heading"><p className="auth-eyebrow">{isRegistering ? 'AUTHOR MỚI' : 'CHÀO MỪNG TRỞ LẠI'}</p><h1 id="auth-title">{isRegistering ? 'Tham gia cộng đồng' : 'Đăng nhập'}</h1><p>{isRegistering ? 'Sau khi tạo tài khoản, bạn chọn Page muốn tham gia. Page khóa cần người quản lý duyệt.' : 'Dùng một tài khoản. SafeSpace sẽ mở đúng Page và quyền được phân công cho bạn.'}</p></div>
       <form className="auth-form" onSubmit={(event) => void submit(event)}>
         {isRegistering && <div className="auth-field"><label htmlFor="auth-name">Tên hiển thị</label><input id="auth-name" autoComplete="name" value={displayName} onChange={(event) => setDisplayName(event.target.value)} required maxLength={80} placeholder="Tên của bạn" /></div>}
-        <div className="auth-field"><label htmlFor="auth-email">Email</label><input id="auth-email" type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} required maxLength={254} placeholder="ten@example.com" /></div>
+        <div className="auth-field"><label htmlFor="auth-email">{isRegistering ? 'Email' : 'Email hoặc tên tài khoản'}</label><input id="auth-email" type={isRegistering ? 'email' : 'text'} autoComplete={isRegistering ? 'email' : 'username'} value={email} onChange={(event) => setEmail(event.target.value)} required maxLength={254} placeholder={isRegistering ? 'ten@example.com' : 'admin@gmail.com hoặc moderator1'} /></div>
         <div className="auth-field"><label htmlFor="auth-password">Mật khẩu</label><PasswordInput id="auth-password" autoComplete={isRegistering ? 'new-password' : 'current-password'} value={password} onChange={(event) => setPassword(event.target.value)} required minLength={isRegistering ? 10 : undefined} maxLength={256} placeholder={isRegistering ? 'Ít nhất 10 ký tự' : 'Nhập mật khẩu'} /></div>
         {error && <p className="auth-error" role="alert">{error}</p>}
         <button type="submit" className="auth-submit" disabled={submitting}>{submitting ? 'Đang xử lý…' : isRegistering ? 'Tạo tài khoản Author →' : 'Đăng nhập →'}</button>

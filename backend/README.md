@@ -24,11 +24,7 @@ Mở `http://127.0.0.1:5173`. Cách chạy theo vai trò được ghi trong [fro
 
 Đăng nhập dùng chung tại `/user`. Author tự đăng ký; Moderator và Community Admin dùng tài khoản được cấp. Sau khi đăng nhập, SafeSpace mở các quyền mà tài khoản có trên từng Page. Người có nhiều vai trò có thể chọn khu vực làm việc. Tài khoản cũ được giữ lại khi backend chạy migration SQLite.
 
-Lần đầu, tạo Community Admin từ PowerShell ở thư mục gốc repository:
-
-```powershell
-py -3.11 -m backend.app.auth_admin community-admin
-```
+Backend tự tạo Community Admin mặc định khi khởi tạo database lần đầu. Thông tin đăng nhập ban đầu là **`admin@gmail.com` / `1234567890`**. Nếu database đã có Community Admin đầu tiên, lần chạy đầu sau cập nhật sẽ chuyển tài khoản đó sang email này và đặt mật khẩu ban đầu; các lần chạy sau không ghi đè mật khẩu đã đổi.
 
 Sau khi tạo Admin, có thể tạo bài viết mẫu cho các Page để xem giao diện Author. Script chỉ thêm bài cho Page chưa có bài và có thể chạy lại an toàn:
 
@@ -40,13 +36,13 @@ Các bài mẫu được viết rõ là nội dung demo. Database SQLite và tà
 
 Community Admin quản lý Page ở `/admin`. Có thể tạo Page YouTube, Website, Facebook, Instagram hoặc TikTok; mở cho Author tự tham gia hoặc khóa để chờ Admin duyệt. Moderator có thể được gán vào nhiều Page, với một Moderator chính cho mỗi Page.
 
-Tạo Moderator trực tiếp từ giao diện Admin sẽ sinh một mật khẩu tạm và bắt buộc đổi khi đăng nhập lần đầu. Admin chỉ nhìn thấy mật khẩu tạm vừa tạo/reset; mật khẩu đã đổi không thể xem lại. Để tạo một Moderator nhanh trên Page YouTube demo từ PowerShell, dùng lệnh tương thích cũ:
+Trong **Quản lý thành viên**, Community Admin tạo Moderator bằng một tên tài khoản từ 3–32 ký tự (chữ, số, `.`, `_`, `-`) và chọn Page. Mật khẩu tạm ban đầu luôn là **`123456`**; Moderator bắt buộc đổi mật khẩu ngay lần đăng nhập đầu tiên. Admin chỉ nhìn thấy mật khẩu tạm vừa tạo/reset; mật khẩu đã đổi không thể xem lại. Có thể tạo Moderator cho Page YouTube demo từ PowerShell:
 
 ```powershell
 py -3.11 -m backend.app.auth_admin
 ```
 
-Lệnh hỏi email, tên và mật khẩu; mật khẩu được nhập ẩn. Không có tài khoản hoặc mật khẩu mặc định. Sau khi đăng nhập, phiên được giữ trong cookie HttpOnly hết hạn sau 7 ngày; mật khẩu được băm bằng scrypt. Tài khoản Admin đầu tiên cần được tạo riêng bằng lệnh phía trên.
+Lệnh hỏi tên tài khoản và dùng cùng mật khẩu tạm `123456`. Sau khi đăng nhập, phiên được giữ trong cookie HttpOnly hết hạn sau 7 ngày; mật khẩu được băm bằng scrypt. Mật khẩu mặc định dành cho prototype chạy trên máy local; không mở backend ra mạng công khai.
 
 Author mở Page ở `/author`; trong **Thảo luận** và **Bình luận của tôi**, bài viết mới nhất hiển thị phía trên danh sách bình luận. Author có thể gửi bình luận nội bộ; bình luận đi qua model trước, comment model gắn cờ nằm trong **Đang chờ** khi chờ LLM/moderator và chuyển sang **Đã xử lý** sau khi được đăng hoặc ẩn. Tài khoản chỉ đọc được bình luận do chính mình gửi. Comment YouTube đã thu thập được gắn vào Page có external ID trùng với video ID; nếu không khớp, comment vào Page YouTube demo. Việc gửi comment từ Author không đăng ra YouTube.
 

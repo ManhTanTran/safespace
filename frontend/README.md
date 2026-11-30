@@ -11,7 +11,7 @@ npm install
 npm run dev
 ```
 
-Mở `http://127.0.0.1:5173`. Tạo tài khoản Community Admin đầu tiên và dữ liệu bài viết mẫu theo hướng dẫn ở README gốc. Không có tài khoản hoặc mật khẩu mặc định.
+Mở `http://127.0.0.1:5173`. Backend tự khởi tạo Community Admin `admin@gmail.com` với mật khẩu ban đầu `1234567890`. Admin có thể tạo tài khoản Moderator trong **Quản lý thành viên**; mật khẩu tạm `123456` phải được đổi ở lần đăng nhập đầu tiên. Xem thêm [hướng dẫn backend](../backend/README.md).
 
 Tạo production bundle bằng:
 
