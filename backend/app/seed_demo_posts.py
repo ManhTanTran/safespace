@@ -43,11 +43,18 @@ def seed_demo_posts() -> tuple[list[str], list[str]]:
         }
         if "title" not in post_columns:
             conn.execute("ALTER TABLE page_posts ADD COLUMN title TEXT NOT NULL DEFAULT ''")
+        page_columns = {
+            row["name"] for row in conn.execute("PRAGMA table_info(pages)").fetchall()
+        }
+        archived_select = ", archived_at" if "archived_at" in page_columns else ", NULL AS archived_at"
         pages = conn.execute(
-            "SELECT page_id, name, platform FROM pages ORDER BY name"
+            f"SELECT page_id, name, platform{archived_select} FROM pages ORDER BY name"
         ).fetchall()
         for page in pages:
             page_id = str(page["page_id"])
+            if page["archived_at"] is not None:
+                skipped.append(f"{page['name']} (Page đã lưu trữ)")
+                continue
             if str(page["platform"]) != "web":
                 skipped.append(f"{page['name']} (chỉ tạo bài viết cho Page Website)")
                 continue

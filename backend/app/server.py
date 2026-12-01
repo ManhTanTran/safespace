@@ -252,8 +252,9 @@ class SafeSpaceRequestHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/author/comments":
-            user = self._require_role("author")
+            user = self._current_user()
             if user is None:
+                self._send_json(401, {"code": "AUTH_REQUIRED", "message": "Vui lòng đăng nhập để tiếp tục."})
                 return
             self._send_json(200, {"items": STORE.list_author_comments(user["user_id"])})
             return
@@ -664,6 +665,9 @@ class SafeSpaceRequestHandler(BaseHTTPRequestHandler):
                     external_id=str(body.get("external_id", "")),
                     access_mode=str(body.get("access_mode", "")),
                 )
+            except PageArchivedError as exc:
+                self._send_json(409, {"code": "PAGE_ARCHIVED", "message": str(exc)})
+                return
             except ValueError as exc:
                 self._send_json(422, {"code": "INVALID_PAGE_SETTINGS", "message": str(exc)})
                 return
@@ -743,6 +747,9 @@ class SafeSpaceRequestHandler(BaseHTTPRequestHandler):
                 return
             try:
                 updated = AUTH.update_page_policy(page_id=page_id, policy_text=str(body.get("policy_text", "")))
+            except PageArchivedError as exc:
+                self._send_json(409, {"code": "PAGE_ARCHIVED", "message": str(exc)})
+                return
             except ValueError as exc:
                 self._send_json(422, {"code": "INVALID_POLICY", "message": str(exc)})
                 return
@@ -767,6 +774,9 @@ class SafeSpaceRequestHandler(BaseHTTPRequestHandler):
                     role=role,
                     is_primary=bool(body.get("is_primary", False)),
                 )
+            except PageArchivedError as exc:
+                self._send_json(409, {"code": "PAGE_ARCHIVED", "message": str(exc)})
+                return
             except ValueError as exc:
                 self._send_json(422, {"code": "INVALID_MEMBERSHIP", "message": str(exc)})
                 return
@@ -836,16 +846,16 @@ class SafeSpaceRequestHandler(BaseHTTPRequestHandler):
             username = str(body.get("username", "")).strip()
             temporary_password = DEFAULT_MODERATOR_TEMP_PASSWORD
             try:
-                user = AUTH.create_account(
-                    email=f"{username.lower()}@moderator.safespace.local",
+                user = AUTH.create_moderator_for_page(
                     username=username,
                     display_name=str(body.get("display_name") or username),
                     password=temporary_password,
-                    role="moderator",
-                    must_change_password=True,
-                    auto_assign=False,
+                    page_id=page_id,
+                    is_primary=bool(body.get("is_primary", False)),
                 )
-                AUTH.assign_membership(user_id=user["user_id"], page_id=page_id, role="moderator", is_primary=bool(body.get("is_primary", False)))
+            except PageArchivedError as exc:
+                self._send_json(409, {"code": "PAGE_ARCHIVED", "message": str(exc)})
+                return
             except ValueError as exc:
                 self._send_json(422, {"code": "INVALID_MODERATOR", "message": str(exc)})
                 return
@@ -854,7 +864,7 @@ class SafeSpaceRequestHandler(BaseHTTPRequestHandler):
                     self._send_json(409, {"code": "USERNAME_EXISTS", "message": "Tên tài khoản này đã được sử dụng."})
                     return
                 raise
-            self._send_json(201, {"user": AUTH.user_by_id(user["user_id"]), "temporary_password": temporary_password})
+            self._send_json(201, {"user": user, "temporary_password": temporary_password})
             return
 
         match_llm_retry = re.fullmatch(r"/api/pipeline/comments/([^/]+)/retry-llm", path)

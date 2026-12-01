@@ -545,10 +545,19 @@ class AuthStore:
         if len(clean_policy) > 10000:
             raise ValueError("Chính sách Page tối đa 10.000 ký tự.")
         normalized_external_id = _youtube_video_id(external_id) if platform == "youtube" else (external_id or "").strip()
+        if platform == "youtube" and not normalized_external_id:
+            raise ValueError("Page YouTube cần có URL hoặc video ID để gắn bình luận được thu thập.")
         page_id = f"page-{uuid.uuid4().hex[:12]}"
         now = _format_time(_utc_now())
         with self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
+            if platform == "youtube":
+                duplicate = conn.execute(
+                    "SELECT 1 FROM pages WHERE platform = 'youtube' AND external_id = ?",
+                    (normalized_external_id[:300],),
+                ).fetchone()
+                if duplicate:
+                    raise ValueError("Nguồn YouTube này đã được gắn với một Page khác.")
             if primary_moderator_id:
                 moderator = conn.execute(
                     """SELECT 1 FROM page_memberships m JOIN pages p ON p.page_id = m.page_id
@@ -581,8 +590,14 @@ class AuthStore:
         if len(clean_policy) > 10000:
             raise ValueError("Chính sách Page tối đa 10.000 ký tự.")
         with self._connect() as conn:
-            cursor = conn.execute("UPDATE pages SET policy_text = ? WHERE page_id = ?", (clean_policy, page_id))
-        return cursor.rowcount > 0
+            conn.execute("BEGIN IMMEDIATE")
+            page = conn.execute("SELECT archived_at FROM pages WHERE page_id = ?", (page_id,)).fetchone()
+            if page is None:
+                return False
+            if page["archived_at"] is not None:
+                raise PageArchivedError("Page đã lưu trữ, cần khôi phục trước khi chỉnh sửa thiết lập.")
+            conn.execute("UPDATE pages SET policy_text = ? WHERE page_id = ?", (clean_policy, page_id))
+        return True
 
     def update_page_settings(self, *, page_id: str, name: str, external_id: str, access_mode: str) -> bool:
         clean_name = " ".join((name or "").split())
@@ -592,9 +607,12 @@ class AuthStore:
         if access_mode not in {"open", "locked"}:
             raise ValueError("Quyền truy cập Page không hợp lệ.")
         with self._connect() as conn:
-            page = conn.execute("SELECT platform FROM pages WHERE page_id = ?", (page_id,)).fetchone()
+            conn.execute("BEGIN IMMEDIATE")
+            page = conn.execute("SELECT platform, archived_at FROM pages WHERE page_id = ?", (page_id,)).fetchone()
             if page is None:
                 return False
+            if page["archived_at"] is not None:
+                raise PageArchivedError("Page đã lưu trữ, cần khôi phục trước khi chỉnh sửa thiết lập.")
             if page["platform"] == "youtube":
                 clean_external_id = _youtube_video_id(clean_external_id)
                 if not clean_external_id:
@@ -821,10 +839,57 @@ class AuthStore:
             if auto_assign:
                 default_pages = [DEFAULT_YOUTUBE_PAGE] if role == "moderator" else [DEFAULT_WEB_PAGE]
                 for page_id in default_pages:
+                    if not conn.execute(
+                        "SELECT 1 FROM pages WHERE page_id = ? AND archived_at IS NULL",
+                        (page_id,),
+                    ).fetchone():
+                        continue
                     conn.execute(
                         "INSERT OR IGNORE INTO page_memberships (user_id, page_id, role, status, created_at) VALUES (?, ?, ?, 'active', ?)",
                         (user_id, page_id, role, now),
                     )
+            row = conn.execute("SELECT * FROM auth_users WHERE user_id = ?", (user_id,)).fetchone()
+            payload = self._user_payload(conn, row)
+        return payload
+
+    def create_moderator_for_page(
+        self, *, username: str, display_name: str, password: str, page_id: str, is_primary: bool = False
+    ) -> dict[str, Any]:
+        clean_username = self._clean_username(username)
+        if not clean_username:
+            raise ValueError("Tên tài khoản cần có 3–32 ký tự gồm chữ, số, dấu chấm, gạch dưới hoặc gạch ngang.")
+        clean_email, clean_name = self._clean_account(
+            f"{clean_username}@moderator.safespace.local",
+            display_name or clean_username,
+            password,
+            minimum_password_length=6,
+        )
+        user_id = f"usr-{uuid.uuid4().hex}"
+        now = _format_time(_utc_now())
+        with self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            page = conn.execute("SELECT archived_at FROM pages WHERE page_id = ?", (page_id,)).fetchone()
+            if page is None:
+                raise ValueError("Không tìm thấy Page.")
+            if page["archived_at"] is not None:
+                raise PageArchivedError("Không thể phân công thành viên vào Page đã lưu trữ.")
+            if conn.execute(
+                "SELECT 1 FROM auth_users WHERE username = ? COLLATE NOCASE", (clean_username,)
+            ).fetchone():
+                raise ValueError("Tên tài khoản này đã được sử dụng.")
+            conn.execute(
+                "INSERT INTO auth_users (user_id, email, username, display_name, password_hash, role, created_at, must_change_password) VALUES (?, ?, ?, ?, ?, 'moderator', ?, 1)",
+                (user_id, clean_email, clean_username, clean_name, self._hash_password(password), now),
+            )
+            if is_primary:
+                conn.execute("UPDATE page_memberships SET is_primary_moderator = 0 WHERE page_id = ?", (page_id,))
+            conn.execute(
+                """
+                INSERT INTO page_memberships (user_id, page_id, role, status, is_primary_moderator, created_at)
+                VALUES (?, ?, 'moderator', 'active', ?, ?)
+                """,
+                (user_id, page_id, int(bool(is_primary)), now),
+            )
             row = conn.execute("SELECT * FROM auth_users WHERE user_id = ?", (user_id,)).fetchone()
             payload = self._user_payload(conn, row)
         return payload
@@ -836,6 +901,8 @@ class AuthStore:
         with self._connect() as conn:
             now = _format_time(_utc_now())
             for page_id in (DEFAULT_YOUTUBE_PAGE, DEFAULT_WEB_PAGE):
+                if not conn.execute("SELECT 1 FROM pages WHERE page_id = ?", (page_id,)).fetchone():
+                    continue
                 conn.execute(
                     "INSERT OR IGNORE INTO page_memberships (user_id, page_id, role, status, created_at) VALUES (?, ?, 'community_admin', 'active', ?)",
                     (user["user_id"], page_id, now),

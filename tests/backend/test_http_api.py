@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 from http.server import ThreadingHTTPServer
 from threading import Thread
 from urllib.error import HTTPError
@@ -359,3 +360,501 @@ def test_website_posts_permissions_and_post_scoped_author_comments(api):
     by_id = {item["post_id"]: item for item in posts_list["items"]}
     assert by_id[post_a["post_id"]]["comment_count"] == 1
     assert by_id[post_b["post_id"]]["comment_count"] == 1
+
+
+def test_page_creation_platforms_duplicate_youtube_and_primary_moderator(api):
+    base_url, _ = api
+    admin = _account_headers("community_admin")
+    moderator = _account_headers("moderator")
+    _, mod_me = _request(base_url, "GET", "/api/auth/me", headers=moderator)
+    moderator_id = mod_me["user"]["user_id"]
+
+    # Unsupported platform is rejected.
+    status, bad_platform = _request(
+        base_url,
+        "POST",
+        "/api/admin/pages",
+        {"name": "FB Page", "platform": "facebook", "access_mode": "open"},
+        admin,
+    )
+    assert status == 422
+    assert bad_platform["code"] == "INVALID_PAGE"
+
+    # Creating a YouTube Page succeeds, and creating another with the same video ID fails.
+    status, yt1 = _request(
+        base_url,
+        "POST",
+        "/api/admin/pages",
+        {
+            "name": "YouTube Channel 1",
+            "platform": "youtube",
+            "external_id": "dQw4w9WgXcQ",
+            "access_mode": "open",
+        },
+        admin,
+    )
+    assert status == 201
+    assert yt1["page"]["external_id"] == "dQw4w9WgXcQ"
+
+    status, dup_yt = _request(
+        base_url,
+        "POST",
+        "/api/admin/pages",
+        {
+            "name": "YouTube Channel 2",
+            "platform": "youtube",
+            "external_id": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+            "access_mode": "open",
+        },
+        admin,
+    )
+    assert status == 422
+    assert dup_yt["code"] == "INVALID_PAGE"
+
+    # Assigning a valid active moderator as primary at Page creation succeeds; invalid ID fails.
+    status, web_page = _request(
+        base_url,
+        "POST",
+        "/api/admin/pages",
+        {
+            "name": "Web With Primary",
+            "platform": "web",
+            "access_mode": "open",
+            "primary_moderator_id": moderator_id,
+        },
+        admin,
+    )
+    assert status == 201
+    web_page_id = web_page["page"]["page_id"]
+
+    status, members = _request(base_url, "GET", f"/api/admin/pages/{web_page_id}/members", headers=admin)
+    assert status == 200
+    primary = next(
+        member for member in members["items"]
+        if member["user_id"] == moderator_id and member["role"] == "moderator"
+    )
+    assert bool(primary["is_primary_moderator"]) is True
+
+    status, bad_primary = _request(
+        base_url,
+        "POST",
+        "/api/admin/pages",
+        {
+            "name": "Web Invalid Primary",
+            "platform": "web",
+            "access_mode": "open",
+            "primary_moderator_id": "usr-nonexistent",
+        },
+        admin,
+    )
+    assert status == 422
+    assert bad_primary["code"] == "INVALID_PAGE"
+
+
+def test_archive_restore_blocks_writes_appeals_orphan_moderators_and_pauses_workers(api):
+    base_url, store = api
+    admin = _account_headers("community_admin")
+    moderator = _account_headers("moderator")
+    author = _account_headers("author")
+    _, mod_me = _request(base_url, "GET", "/api/auth/me", headers=moderator)
+    moderator_id = mod_me["user"]["user_id"]
+
+    status, web = _request(
+        base_url,
+        "POST",
+        "/api/admin/pages",
+        {"name": "Lifecycle Web", "platform": "web", "access_mode": "open"},
+        admin,
+    )
+    assert status == 201
+    page_id = web["page"]["page_id"]
+    assert _request(
+        base_url,
+        "POST",
+        f"/api/admin/pages/{page_id}/members",
+        {"user_id": moderator_id, "role": "moderator", "is_primary": True},
+        admin,
+    )[0] == 200
+    assert _request(base_url, "POST", "/api/pages", {"page_id": page_id}, author)[0] == 200
+
+    status, post_resp = _request(
+        base_url,
+        "POST",
+        f"/api/pages/{page_id}/posts",
+        {"title": "Chủ đề 1", "body": "Nội dung bài viết 1"},
+        admin,
+    )
+    assert status == 201
+    post_id = post_resp["post"]["post_id"]
+
+    # Create one resolved case (for appeal check) and one PENDING comment (for worker pause check).
+    status, flagged = _request(
+        base_url,
+        "POST",
+        "/api/author/comments",
+        {"page_id": page_id, "post_id": post_id, "body": "You are an idiot. Shut up."},
+        {**author, "Idempotency-Key": "arch-flagged"},
+    )
+    assert status == 202
+    assert store.process_pending_batch() == 1
+    _, queue = _request(base_url, "GET", f"/api/moderation/queue?page_id={page_id}", headers=moderator)
+    case = queue["items"][0]
+    assert _request(
+        base_url,
+        "POST",
+        f"/api/moderation/cases/{case['case_id']}/decision",
+        {
+            "action": "HIDE",
+            "reason": "INSULT",
+            "explanation": "Ngôn từ xúc phạm.",
+            "expected_version": case["row_version"],
+        },
+        moderator,
+    )[0] == 200
+
+    status, pending_cmt = _request(
+        base_url,
+        "POST",
+        "/api/author/comments",
+        {"page_id": page_id, "post_id": post_id, "body": "Thank you for sharing!"},
+        {**author, "Idempotency-Key": "arch-pending"},
+    )
+    assert status == 202
+
+    # Archive the Page.
+    status, archived = _request(
+        base_url,
+        "POST",
+        f"/api/admin/pages/{page_id}/archive",
+        {"archived": True},
+        admin,
+    )
+    assert status == 200
+    assert archived["page"]["archived_at"] is not None
+
+    # All write / mutation / join / appeal actions on the archived Page are rejected cleanly.
+    assert _request(
+        base_url,
+        "POST",
+        f"/api/admin/pages/{page_id}/settings",
+        {"name": "Renamed", "external_id": "", "access_mode": "locked"},
+        admin,
+    )[0] == 409
+    assert _request(
+        base_url,
+        "POST",
+        f"/api/admin/pages/{page_id}/policy",
+        {"policy_text": "Updated"},
+        admin,
+    )[0] == 409
+    assert _request(
+        base_url,
+        "POST",
+        f"/api/admin/pages/{page_id}/members",
+        {"user_id": moderator_id, "role": "moderator"},
+        admin,
+    )[0] == 409
+    status, mod_create = _request(
+        base_url,
+        "POST",
+        "/api/admin/moderators",
+        {"username": "orphan_mod_check", "page_id": page_id},
+        admin,
+    )
+    assert status == 409
+    assert mod_create["code"] == "PAGE_ARCHIVED"
+    with sqlite3.connect(store.db_path) as conn:
+        assert conn.execute(
+            "SELECT 1 FROM auth_users WHERE username = 'orphan_mod_check'"
+        ).fetchone() is None
+
+    assert _request(
+        base_url,
+        "POST",
+        f"/api/pages/{page_id}/posts",
+        {"title": "Blocked", "body": "Blocked"},
+        admin,
+    )[0] == 409
+    assert _request(
+        base_url,
+        "POST",
+        "/api/pages",
+        {"page_id": page_id},
+        author,
+    )[0] == 409
+    assert _request(
+        base_url,
+        "POST",
+        "/api/author/appeals",
+        {"comment_id": flagged["comment_id"], "reason": "Xin xem lại"},
+        author,
+    )[0] == 409
+
+    # Worker skips PENDING comments on archived Pages and /health excludes them from pending_analysis.
+    assert store.process_pending_batch() == 0
+    _, health = _request(base_url, "GET", "/health")
+    assert health["pending_analysis"] == 0
+
+    # Restoring the Page resumes worker processing.
+    status, restored = _request(
+        base_url,
+        "POST",
+        f"/api/admin/pages/{page_id}/archive",
+        {"archived": False},
+        admin,
+    )
+    assert status == 200
+    assert restored["page"]["archived_at"] is None
+    assert store.process_pending_batch() == 1
+
+    # Registering a new Author when default web Page is archived succeeds without assigning the archived Page.
+    assert _request(
+        base_url,
+        "POST",
+        "/api/admin/pages/page-community-demo/archive",
+        {"archived": True},
+        admin,
+    )[0] == 200
+    status, new_author = _request(
+        base_url,
+        "POST",
+        "/api/auth/register",
+        {"email": "newauthor@test.local", "display_name": "New Author", "password": "Password1234"},
+        {"Content-Type": "application/json"},
+    )
+    assert status == 201
+    assert new_author["user"]["memberships"] == []
+    with sqlite3.connect(store.db_path) as conn:
+        assert conn.execute(
+            "SELECT 1 FROM page_memberships WHERE user_id = ? AND page_id = 'page-community-demo'",
+            (new_author["user"]["user_id"],),
+        ).fetchone() is None
+
+    # A newly registered Author with 0 memberships can still load their comments (empty) and discover active Pages.
+    _, new_author_tok = server.AUTH.login(email="newauthor@test.local", password="Password1234")
+    new_author_headers = {"Content-Type": "application/json", "Cookie": f"safespace_session={new_author_tok}"}
+    zero_cmt_status, zero_cmts = _request(base_url, "GET", "/api/author/comments", headers=new_author_headers)
+    assert zero_cmt_status == 200
+    assert zero_cmts["items"] == []
+    zero_pages_status, zero_pages = _request(base_url, "GET", "/api/pages", headers=new_author_headers)
+    assert zero_pages_status == 200
+    assert any(item["page_id"] == page_id for item in zero_pages["items"])
+
+    # Archiving page-youtube-demo blocks YouTube ingest endpoints.
+    assert _request(
+        base_url,
+        "POST",
+        "/api/admin/pages/page-youtube-demo/archive",
+        {"archived": True},
+        admin,
+    )[0] == 200
+    assert _request(
+        base_url,
+        "POST",
+        "/api/comments",
+        {"body": "YT comment", "video_id": "M7lc1UVf-VE"},
+        {"Content-Type": "application/json", "Idempotency-Key": "yt-arch-single"},
+    )[0] == 409
+    batch_status, batch_res = _request(
+        base_url,
+        "POST",
+        "/api/comments/batch",
+        {"video_id": "M7lc1UVf-VE", "comments": [{"comment_id": "yt-c1", "body": "YT batch"}]},
+        {"Content-Type": "application/json"},
+    )
+    assert batch_status == 207
+    assert batch_res["error_count"] == 1
+    assert _request(
+        base_url,
+        "POST",
+        "/api/admin/pages/page-youtube-demo/youtube-import",
+        {"items": [{"comment_id": "yt-c2", "body": "YT import"}]},
+        admin,
+    )[0] == 409
+    assert pending_cmt["comment_id"]
+
+
+def test_delete_page_guards_cleanup_and_registration_after_deleting_defaults(api):
+    base_url, store = api
+    admin = _account_headers("community_admin")
+    author = _account_headers("author")
+
+    # Create a custom Website Page and Moderator, plus post, comment, case, decision, appeal.
+    status, created = _request(
+        base_url,
+        "POST",
+        "/api/admin/pages",
+        {"name": "Delete Me", "platform": "web", "access_mode": "open"},
+        admin,
+    )
+    assert status == 201
+    page_id = created["page"]["page_id"]
+
+    status, mod_res = _request(
+        base_url,
+        "POST",
+        "/api/admin/moderators",
+        {"username": "del_mod", "page_id": page_id},
+        admin,
+    )
+    assert status == 201
+    _, mod_tok = server.AUTH.login(email="del_mod", password=mod_res["temporary_password"])
+    mod_headers = {"Content-Type": "application/json", "Cookie": f"safespace_session={mod_tok}"}
+    assert _request(
+        base_url,
+        "POST",
+        "/api/auth/change-password",
+        {"current_password": mod_res["temporary_password"], "new_password": "NewModPassword123"},
+        mod_headers,
+    )[0] == 200
+
+    assert _request(base_url, "POST", "/api/pages", {"page_id": page_id}, author)[0] == 200
+    status, post_resp = _request(
+        base_url,
+        "POST",
+        f"/api/pages/{page_id}/posts",
+        {"title": "Post to delete", "body": "Body to delete"},
+        admin,
+    )
+    assert status == 201
+    post_id = post_resp["post"]["post_id"]
+
+    status, cmt = _request(
+        base_url,
+        "POST",
+        "/api/author/comments",
+        {"page_id": page_id, "post_id": post_id, "body": "You are an idiot. Shut up."},
+        {**author, "Idempotency-Key": "del-cmt-1"},
+    )
+    assert status == 202
+    assert store.process_pending_batch() == 1
+    _, queue = _request(base_url, "GET", f"/api/moderation/queue?page_id={page_id}", headers=mod_headers)
+    case = queue["items"][0]
+    assert _request(
+        base_url,
+        "POST",
+        f"/api/moderation/cases/{case['case_id']}/decision",
+        {
+            "action": "HIDE",
+            "reason": "INSULT",
+            "explanation": "Xúc phạm.",
+            "expected_version": case["row_version"],
+        },
+        mod_headers,
+    )[0] == 200
+    assert _request(
+        base_url,
+        "POST",
+        "/api/author/appeals",
+        {"comment_id": cmt["comment_id"], "reason": "Kháng nghị thử"},
+        author,
+    )[0] == 201
+
+    # Wrong confirmation is rejected.
+    status, bad_confirm = _request(
+        base_url,
+        "DELETE",
+        f"/api/admin/pages/{page_id}",
+        {"confirm": f"DELETE_PAGE:{page_id}", "confirm_page_name": "Wrong Name"},
+        admin,
+    )
+    assert status == 422
+    assert bad_confirm["code"] == "CONFIRMATION_REQUIRED"
+
+    # Deleting while a comment is PROCESSING is blocked with 409.
+    with sqlite3.connect(store.db_path) as conn:
+        conn.execute("UPDATE comments SET analysis_status = 'PROCESSING' WHERE comment_id = ?", (cmt["comment_id"],))
+    status, busy = _request(
+        base_url,
+        "DELETE",
+        f"/api/admin/pages/{page_id}",
+        {"confirm": f"DELETE_PAGE:{page_id}", "confirm_page_name": "Delete Me"},
+        admin,
+    )
+    assert status == 409
+    assert busy["code"] == "ANALYSIS_IN_PROGRESS"
+
+    with sqlite3.connect(store.db_path) as conn:
+        conn.execute("UPDATE comments SET analysis_status = 'COMPLETED' WHERE comment_id = ?", (cmt["comment_id"],))
+
+    # Delete succeeds and cleans up all child rows.
+    status, deleted = _request(
+        base_url,
+        "DELETE",
+        f"/api/admin/pages/{page_id}",
+        {"confirm": f"DELETE_PAGE:{page_id}", "confirm_page_name": "Delete Me"},
+        admin,
+    )
+    assert status == 200
+    assert deleted["deleted"] == {
+        "comments": 1,
+        "posts": 1,
+        "cases": 1,
+        "decisions": 1,
+        "appeals": 1,
+    }
+    with sqlite3.connect(store.db_path) as conn:
+        for table in ("comments", "page_posts", "moderation_cases", "moderation_decisions", "moderation_appeals"):
+            assert conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == 0
+
+    # Deleting both default Pages prevents re-seeding AND allows subsequent Author/Moderator creation without FK failure.
+    assert _request(
+        base_url,
+        "DELETE",
+        "/api/admin/pages/page-community-demo",
+        {"confirm": "DELETE_PAGE:page-community-demo", "confirm_page_name": "SafeSpace · Cộng đồng"},
+        admin,
+    )[0] == 200
+
+    # Last managed Page (page-youtube-demo) cannot be deleted.
+    status, last_page = _request(
+        base_url,
+        "DELETE",
+        "/api/admin/pages/page-youtube-demo",
+        {"confirm": "DELETE_PAGE:page-youtube-demo", "confirm_page_name": "YouTube · Demo"},
+        admin,
+    )
+    assert status == 409
+    assert last_page["code"] == "LAST_MANAGED_PAGE"
+
+    # Re-initialize AuthStore: deleted default web Page stays deleted, and Author self-registration succeeds.
+    reloaded_auth = AuthStore(store.db_path)
+    assert reloaded_auth.get_page("page-community-demo") is None
+
+    status, reg_after_del = _request(
+        base_url,
+        "POST",
+        "/api/auth/register",
+        {"email": "afterdel@test.local", "display_name": "After Del", "password": "Password1234"},
+        {"Content-Type": "application/json"},
+    )
+    assert status == 201
+    assert reg_after_del["user"]["memberships"] == []
+
+    # Create a new web Page, delete page-youtube-demo, then verify CLI-style Moderator creation succeeds without FK failure.
+    status, extra_web = _request(
+        base_url,
+        "POST",
+        "/api/admin/pages",
+        {"name": "Replacement Web", "platform": "web", "access_mode": "open"},
+        admin,
+    )
+    assert status == 201
+    assert _request(
+        base_url,
+        "DELETE",
+        "/api/admin/pages/page-youtube-demo",
+        {"confirm": "DELETE_PAGE:page-youtube-demo", "confirm_page_name": "YouTube · Demo"},
+        admin,
+    )[0] == 200
+    cli_mod = AuthStore(store.db_path).create_account(
+        email="cli_mod@moderator.safespace.local",
+        username="cli_mod",
+        display_name="cli_mod",
+        password="TempPassword123",
+        role="moderator",
+        must_change_password=True,
+    )
+    assert cli_mod["username"] == "cli_mod"
+    assert cli_mod["memberships"] == []
+    assert extra_web["page"]["page_id"]

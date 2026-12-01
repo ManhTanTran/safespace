@@ -370,8 +370,9 @@ class SafeSpaceStore:
                     True,
                 )
 
+            active_page_filter = self._active_page_filter(conn)
             pending_row = conn.execute(
-                "SELECT COUNT(*) AS cnt FROM comments WHERE analysis_status = 'PENDING'"
+                f"SELECT COUNT(*) AS cnt FROM comments WHERE analysis_status = 'PENDING'{active_page_filter}"
             ).fetchone()
             if int(pending_row["cnt"] if pending_row else 0) >= MAX_PENDING_ANALYSIS:
                 return (
@@ -930,38 +931,45 @@ class SafeSpaceStore:
 
     def get_pipeline_stats(self) -> dict[str, int]:
         with self._lock, self._connect() as conn:
+            active_page_filter = self._active_page_filter(conn)
             row = conn.execute(
                 """
                 SELECT
                     COUNT(*) AS total_comments,
-                    SUM(CASE WHEN analysis_status = 'PENDING' THEN 1 ELSE 0 END) AS pending_analysis,
                     SUM(CASE WHEN analysis_status = 'PROCESSING' THEN 1 ELSE 0 END) AS processing_analysis,
                     SUM(CASE WHEN analysis_status IN ('COMPLETED', 'FAILED') THEN 1 ELSE 0 END) AS analyzed_comments,
                     SUM(CASE WHEN content_status = 'PUBLISHED' THEN 1 ELSE 0 END) AS published_comments,
                     SUM(CASE WHEN content_status = 'HELD' THEN 1 ELSE 0 END) AS held_comments,
                     SUM(CASE WHEN content_status = 'PENDING' THEN 1 ELSE 0 END) AS pending_moderation,
-                    SUM(CASE WHEN llm_status = 'PENDING' THEN 1 ELSE 0 END) AS pending_llm,
                     SUM(CASE WHEN llm_status = 'PROCESSING' THEN 1 ELSE 0 END) AS processing_llm
                 FROM comments
                 """
             ).fetchone()
+            pending_analysis_row = conn.execute(
+                f"SELECT COUNT(*) AS cnt FROM comments WHERE analysis_status = 'PENDING'{active_page_filter}"
+            ).fetchone()
+            pending_llm_row = conn.execute(
+                f"SELECT COUNT(*) AS cnt FROM comments WHERE llm_status = 'PENDING'{active_page_filter}"
+            ).fetchone()
             case_row = conn.execute(
                 "SELECT COUNT(*) AS total_cases FROM moderation_cases"
             ).fetchone()
-        return {
+        stats = {
             key: int(row[key] or 0)
             for key in (
                 "total_comments",
-                "pending_analysis",
                 "processing_analysis",
                 "analyzed_comments",
                 "published_comments",
                 "held_comments",
                 "pending_moderation",
-                "pending_llm",
                 "processing_llm",
             )
-        } | {"total_cases": int(case_row["total_cases"] or 0)}
+        }
+        stats["pending_analysis"] = int(pending_analysis_row["cnt"] if pending_analysis_row else 0)
+        stats["pending_llm"] = int(pending_llm_row["cnt"] if pending_llm_row else 0)
+        stats["total_cases"] = int(case_row["total_cases"] or 0)
+        return stats
 
     def count_comments(self, page_id: str | None = None) -> int:
         with self._lock, self._connect() as conn:
@@ -1292,13 +1300,23 @@ class SafeSpaceStore:
         with self._lock, self._connect() as conn:
             comment = conn.execute(
                 """
-                SELECT c.author_user_id, mc.case_id, mc.review_status
+                SELECT c.page_id, c.author_user_id, mc.case_id, mc.review_status
                 FROM comments c LEFT JOIN moderation_cases mc ON mc.comment_id = c.comment_id
                 WHERE c.comment_id = ?
                 """, (comment_id,)
             ).fetchone()
             if comment is None:
                 return 404, {"code": "COMMENT_NOT_FOUND", "message": "Không tìm thấy bình luận này."}
+            pages_table = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'pages'"
+            ).fetchone()
+            if pages_table is not None:
+                page = conn.execute(
+                    "SELECT archived_at FROM pages WHERE page_id = ?",
+                    (comment["page_id"],),
+                ).fetchone()
+                if page is not None and page["archived_at"] is not None:
+                    return 409, {"code": "PAGE_ARCHIVED", "message": "Page đã lưu trữ, hiện không nhận kháng nghị mới."}
             if comment["author_user_id"] != author_user_id:
                 return 403, {"code": "NOT_COMMENT_AUTHOR", "message": "Chỉ tác giả của bình luận mới được gửi kháng nghị."}
             if not comment["case_id"] or comment["review_status"] != "RESOLVED":

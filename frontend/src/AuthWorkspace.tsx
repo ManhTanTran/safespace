@@ -335,17 +335,23 @@ export function AuthorWorkspace({ user, onLogout, onSwitchRole }: AuthorWorkspac
 
   async function refreshComments() {
     try {
-      const response = await apiFetch('/api/author/comments');
-      if (response.status === 401) { onLogout(); return; }
-      if (!response.ok) throw new Error('Không tải được danh sách bình luận.');
-      const payload = await response.json();
-      setComments(Array.isArray(payload.items) ? payload.items : []);
-      const pageResponse = await apiFetch('/api/pages');
+      const [response, pageResponse] = await Promise.all([
+        apiFetch('/api/author/comments'),
+        apiFetch('/api/pages'),
+      ]);
+      if (response.status === 401 || pageResponse.status === 401) { onLogout(); return; }
+      if (response.ok) {
+        const payload = await response.json();
+        setComments(Array.isArray(payload.items) ? payload.items : []);
+      }
       if (pageResponse.ok) {
         const pagePayload = await pageResponse.json();
         const nextPages: AccessiblePage[] = Array.isArray(pagePayload.items) ? pagePayload.items : [];
         setPages(nextPages);
         setSelectedPageId((current) => current && nextPages.some((page) => page.page_id === current && page.roles.includes('author')) ? current : '');
+      }
+      if (!response.ok && !pageResponse.ok) {
+        throw new Error('Không tải được dữ liệu từ backend.');
       }
     } catch {
       setNotice('Chưa kết nối được backend. Kiểm tra backend rồi thử tải lại.');
