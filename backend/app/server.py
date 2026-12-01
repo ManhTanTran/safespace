@@ -18,8 +18,8 @@ from .local_env import load_local_env
 
 load_local_env()
 
-from .storage import SafeSpaceStore
-from .auth import AUTH, DEFAULT_MODERATOR_TEMP_PASSWORD, SESSION_LIFETIME
+from .storage import PageDeletionInProgressError, SafeSpaceStore
+from .auth import AUTH, DEFAULT_MODERATOR_TEMP_PASSWORD, PageArchivedError, SESSION_LIFETIME
 from .openrouter_client import OpenRouterClient
 from .model_tests import get_model_test, start_model_test
 
@@ -575,18 +575,19 @@ class SafeSpaceRequestHandler(BaseHTTPRequestHandler):
             if not content or len(content) > 5000:
                 self._send_json(422, {"code": "INVALID_POST", "message": "Bài viết cần có nội dung và không quá 5.000 ký tự."})
                 return
-            self._send_json(
-                201,
-                {
-                    "post": STORE.create_page_post(
+            try:
+                post = STORE.create_page_post(
                         page_id,
                         str(user["user_id"]),
                         str(user["display_name"]),
                         content,
                         title=title,
                     )
-                },
-            )
+            except ValueError as exc:
+                status = 404 if "Không tìm thấy Page" in str(exc) else 409
+                self._send_json(status, {"code": "PAGE_NOT_WRITABLE", "message": str(exc)})
+                return
+            self._send_json(201, {"post": post})
             return
 
         if path == "/api/pages":
@@ -600,6 +601,9 @@ class SafeSpaceRequestHandler(BaseHTTPRequestHandler):
                 state = AUTH.request_or_join_page(user_id=str(user["user_id"]), page_id=str(body.get("page_id", "")))
             except PermissionError as exc:
                 self._send_json(403, {"code": "PAGE_BANNED", "message": str(exc)})
+                return
+            except PageArchivedError as exc:
+                self._send_json(409, {"code": "PAGE_ARCHIVED", "message": str(exc)})
                 return
             except ValueError as exc:
                 self._send_json(404, {"code": "PAGE_NOT_FOUND", "message": str(exc)})
@@ -621,11 +625,29 @@ class SafeSpaceRequestHandler(BaseHTTPRequestHandler):
                     access_mode=str(body.get("access_mode", "open")),
                     policy_text=str(body.get("policy_text", "")),
                     created_by=str(admin["user_id"]),
+                    primary_moderator_id=str(body.get("primary_moderator_id") or "").strip() or None,
                 )
             except ValueError as exc:
                 self._send_json(422, {"code": "INVALID_PAGE", "message": str(exc)})
                 return
             self._send_json(201, {"page": page})
+            return
+
+        match_archive_page = re.fullmatch(r"/api/admin/pages/([^/]+)/archive", path)
+        if match_archive_page:
+            if not self._require_trusted_origin():
+                return
+            page_id = unquote(match_archive_page.group(1))
+            if self._require_role("community_admin", page_id) is None:
+                return
+            archived = body.get("archived")
+            if not isinstance(archived, bool):
+                self._send_json(422, {"code": "INVALID_PAGE_STATUS", "message": "Cần chọn lưu trữ hoặc khôi phục Page."})
+                return
+            if not STORE.set_page_archived(page_id, archived):
+                self._send_json(404, {"code": "PAGE_NOT_FOUND", "message": "Không tìm thấy Page."})
+                return
+            self._send_json(200, {"page": AUTH.get_page(page_id)})
             return
 
         match_update_page = re.fullmatch(r"/api/admin/pages/([^/]+)/settings", path)
@@ -661,6 +683,9 @@ class SafeSpaceRequestHandler(BaseHTTPRequestHandler):
             page = AUTH.get_page(page_id)
             if not page or page["platform"] != "youtube":
                 self._send_json(422, {"code": "NOT_YOUTUBE_PAGE", "message": "Chỉ nhập CSV cho Page YouTube."})
+                return
+            if page.get("archived_at"):
+                self._send_json(409, {"code": "PAGE_ARCHIVED", "message": "Page đã lưu trữ, hiện không nhận dữ liệu mới."})
                 return
             items = body.get("items")
             if not isinstance(items, list) or not 1 <= len(items) <= 100:
@@ -982,6 +1007,9 @@ class SafeSpaceRequestHandler(BaseHTTPRequestHandler):
                 author_user_id = str(user["user_id"])
             else:
                 page_id = AUTH.page_id_for_external_id(str(body.get("video_id", "")))
+                if page_id is None:
+                    self._send_json(409, {"code": "PAGE_UNAVAILABLE", "message": "Không tìm thấy Page YouTube đang hoạt động cho video này."})
+                    return
             idem_value = (
                 self.headers.get("Idempotency-Key")
                 or body.get("idempotency_key")
@@ -1052,13 +1080,18 @@ class SafeSpaceRequestHandler(BaseHTTPRequestHandler):
                     errors += 1
                     continue
                 item_video_id = str(item.get("video_id") or default_video_id)
+                item_page_id = AUTH.page_id_for_external_id(item_video_id)
+                if item_page_id is None:
+                    results.append({"comment_id": comment_id or None, "code": "PAGE_UNAVAILABLE", "message": "Không tìm thấy Page YouTube đang hoạt động cho video này.", "http_status": 409})
+                    errors += 1
+                    continue
                 status, res_payload, is_dup = STORE.submit_comment(
                     idempotency_key=idem_key,
                     body=str(item.get("body", "")),
                     author=str(item.get("author", "YouTube User")),
                     source=str(item.get("source") or default_source),
                     video_id=item_video_id,
-                    page_id=AUTH.page_id_for_external_id(item_video_id),
+                    page_id=item_page_id,
                     time_label=str(item.get("time", "Recently")),
                     external_comment_id=comment_id or None,
                 )
@@ -1163,6 +1196,43 @@ class SafeSpaceRequestHandler(BaseHTTPRequestHandler):
         path = parsed.path.rstrip("/")
         admin = self._require_role("community_admin")
         if admin is None:
+            return
+        match_delete_page = re.fullmatch(r"/api/admin/pages/([^/]+)", path)
+        if match_delete_page:
+            page_id = unquote(match_delete_page.group(1))
+            if self._require_role("community_admin", page_id) is None:
+                return
+            page = AUTH.get_page(page_id)
+            if page is None:
+                self._send_json(404, {"code": "PAGE_NOT_FOUND", "message": "Không tìm thấy Page."})
+                return
+            body = self._read_json_body()
+            expected_confirmation = f"DELETE_PAGE:{page_id}"
+            if body is None or body.get("confirm") != expected_confirmation or body.get("confirm_page_name") != page["name"]:
+                self._send_json(422, {
+                    "code": "CONFIRMATION_REQUIRED",
+                    "message": "Cần xác nhận đúng tên Page trước khi xóa vĩnh viễn.",
+                })
+                return
+            other_managed_pages = [
+                managed for managed in AUTH.list_admin_pages(str(admin["user_id"]))
+                if managed["page_id"] != page_id
+            ]
+            if not other_managed_pages:
+                self._send_json(409, {
+                    "code": "LAST_MANAGED_PAGE",
+                    "message": "Không thể xóa Page cuối cùng bạn quản lý. Hãy tạo Page khác hoặc lưu trữ Page này.",
+                })
+                return
+            try:
+                counts = STORE.delete_page(page_id)
+            except PageDeletionInProgressError as exc:
+                self._send_json(409, {"code": "ANALYSIS_IN_PROGRESS", "message": str(exc)})
+                return
+            if counts is None:
+                self._send_json(404, {"code": "PAGE_NOT_FOUND", "message": "Page đã bị xóa hoặc không tồn tại."})
+                return
+            self._send_json(200, {"deleted_page_id": page_id, "page_name": page["name"], "deleted": counts})
             return
         match_remove_member = re.fullmatch(r"/api/admin/pages/([^/]+)/members/([^/]+)/([^/]+)", path)
         if match_remove_member:

@@ -38,6 +38,10 @@ DEFAULT_MODERATOR_TEMP_PASSWORD = "123456"
 USERNAME_PATTERN = re.compile(r"^[a-zA-Z0-9._-]{3,32}$")
 
 
+class PageArchivedError(ValueError):
+    """Raised when an archived Page receives a new membership or write action."""
+
+
 def _youtube_video_id(value: str) -> str:
     raw = (value or "").strip()
     if not raw:
@@ -88,9 +92,16 @@ class AuthStore:
                     external_id TEXT NOT NULL DEFAULT '',
                     policy_text TEXT NOT NULL DEFAULT '',
                     access_mode TEXT NOT NULL DEFAULT 'open' CHECK (access_mode IN ('open', 'locked')),
+                    archived_at TEXT,
                     created_by TEXT,
                     created_at TEXT NOT NULL,
                     FOREIGN KEY (created_by) REFERENCES auth_users(user_id) ON DELETE SET NULL
+                );
+                CREATE TABLE IF NOT EXISTS deleted_pages (
+                    page_id TEXT PRIMARY KEY,
+                    platform TEXT NOT NULL,
+                    external_id TEXT NOT NULL DEFAULT '',
+                    deleted_at TEXT NOT NULL
                 );
                 CREATE TABLE IF NOT EXISTS page_memberships (
                     user_id TEXT NOT NULL,
@@ -136,6 +147,8 @@ class AuthStore:
             page_columns = {row["name"] for row in conn.execute("PRAGMA table_info(pages)").fetchall()}
             if "policy_text" not in page_columns:
                 conn.execute("ALTER TABLE pages ADD COLUMN policy_text TEXT NOT NULL DEFAULT ''")
+            if "archived_at" not in page_columns:
+                conn.execute("ALTER TABLE pages ADD COLUMN archived_at TEXT")
             self._seed_default_pages(conn)
             self._migrate_legacy_memberships(conn)
             self._seed_default_admin(conn)
@@ -187,6 +200,8 @@ class AuthStore:
 
         now = _format_time(_utc_now())
         for page_id in (DEFAULT_YOUTUBE_PAGE, DEFAULT_WEB_PAGE):
+            if not conn.execute("SELECT 1 FROM pages WHERE page_id = ?", (page_id,)).fetchone():
+                continue
             conn.execute(
                 """
                 INSERT OR IGNORE INTO page_memberships
@@ -199,14 +214,18 @@ class AuthStore:
     @staticmethod
     def _seed_default_pages(conn: sqlite3.Connection) -> None:
         now = _format_time(_utc_now())
-        conn.execute(
-            "INSERT OR IGNORE INTO pages (page_id, name, platform, external_id, access_mode, created_at) VALUES (?, ?, ?, ?, 'open', ?)",
-            (DEFAULT_YOUTUBE_PAGE, "YouTube · Demo", "youtube", "M7lc1UVf-VE", now),
+        defaults = (
+            (DEFAULT_YOUTUBE_PAGE, "YouTube · Demo", "youtube", "M7lc1UVf-VE"),
+            (DEFAULT_WEB_PAGE, "SafeSpace · Cộng đồng", "web", ""),
         )
-        conn.execute(
-            "INSERT OR IGNORE INTO pages (page_id, name, platform, external_id, access_mode, created_at) VALUES (?, ?, ?, '', 'open', ?)",
-            (DEFAULT_WEB_PAGE, "SafeSpace · Cộng đồng", "web", now),
-        )
+        for page_id, name, platform, external_id in defaults:
+            deleted = conn.execute("SELECT 1 FROM deleted_pages WHERE page_id = ?", (page_id,)).fetchone()
+            if deleted:
+                continue
+            conn.execute(
+                "INSERT OR IGNORE INTO pages (page_id, name, platform, external_id, access_mode, created_at) VALUES (?, ?, ?, ?, 'open', ?)",
+                (page_id, name, platform, external_id, now),
+            )
 
     @staticmethod
     def _migrate_legacy_memberships(conn: sqlite3.Connection) -> None:
@@ -220,7 +239,11 @@ class AuthStore:
             if exists:
                 continue
             role = str(user["role"])
-            pages = [DEFAULT_YOUTUBE_PAGE] if role == "moderator" else [DEFAULT_YOUTUBE_PAGE, DEFAULT_WEB_PAGE]
+            defaults = [DEFAULT_YOUTUBE_PAGE] if role == "moderator" else [DEFAULT_YOUTUBE_PAGE, DEFAULT_WEB_PAGE]
+            pages = [
+                page_id for page_id in defaults
+                if conn.execute("SELECT 1 FROM pages WHERE page_id = ? AND archived_at IS NULL", (page_id,)).fetchone()
+            ]
             for page_id in pages:
                 conn.execute(
                     "INSERT OR IGNORE INTO page_memberships (user_id, page_id, role, status, created_at) VALUES (?, ?, ?, 'active', ?)",
@@ -239,13 +262,14 @@ class AuthStore:
             dict(item)
             for item in conn.execute(
                 """
-                SELECT m.page_id, p.name AS page_name, p.platform, p.external_id, m.role,
+                SELECT m.page_id, p.name AS page_name, p.platform, p.external_id, p.archived_at, m.role,
                        CASE WHEN m.role = 'author' AND EXISTS (
                            SELECT 1 FROM page_bans b WHERE b.page_id = m.page_id AND b.user_id = m.user_id
                        ) THEN 'rejected' ELSE m.status END AS status,
                        m.is_primary_moderator
                 FROM page_memberships m JOIN pages p ON p.page_id = m.page_id
-                WHERE m.user_id = ? ORDER BY p.name, m.role
+                WHERE m.user_id = ? AND (p.archived_at IS NULL OR m.role = 'community_admin')
+                ORDER BY p.name, m.role
                 """,
                 (row["user_id"],),
             ).fetchall()
@@ -270,9 +294,10 @@ class AuthStore:
         with self._connect() as conn:
             row = conn.execute(
                 """
-                SELECT 1 FROM page_memberships m
+                SELECT 1 FROM page_memberships m JOIN pages p ON p.page_id = m.page_id
                 WHERE m.user_id = ? AND m.role = ? AND m.status = 'active'
                   AND (? IS NULL OR m.page_id = ?)
+                  AND (m.role = 'community_admin' OR p.archived_at IS NULL)
                   AND (m.role != 'author' OR NOT EXISTS (
                       SELECT 1 FROM page_bans b WHERE b.page_id = m.page_id AND b.user_id = m.user_id
                   ))
@@ -286,8 +311,9 @@ class AuthStore:
         with self._connect() as conn:
             rows = conn.execute(
                 """
-                SELECT m.page_id FROM page_memberships m
+                SELECT m.page_id FROM page_memberships m JOIN pages p ON p.page_id = m.page_id
                 WHERE m.user_id = ? AND m.role = ? AND m.status = 'active'
+                  AND (m.role = 'community_admin' OR p.archived_at IS NULL)
                   AND (m.role != 'author' OR NOT EXISTS (
                       SELECT 1 FROM page_bans b WHERE b.page_id = m.page_id AND b.user_id = m.user_id
                   ))
@@ -297,14 +323,25 @@ class AuthStore:
             ).fetchall()
         return [str(row["page_id"]) for row in rows]
 
-    def page_id_for_external_id(self, external_id: str) -> str:
+    def page_id_for_external_id(self, external_id: str) -> str | None:
         normalized_id = _youtube_video_id(external_id)
         with self._connect() as conn:
             row = conn.execute(
-                "SELECT page_id FROM pages WHERE platform = 'youtube' AND external_id = ? ORDER BY created_at LIMIT 1",
+                "SELECT page_id, archived_at FROM pages WHERE platform = 'youtube' AND external_id = ? ORDER BY created_at LIMIT 1",
                 (normalized_id,),
             ).fetchone()
-        return str(row["page_id"]) if row else DEFAULT_YOUTUBE_PAGE
+            if row:
+                return str(row["page_id"]) if row["archived_at"] is None else None
+            if conn.execute(
+                "SELECT 1 FROM deleted_pages WHERE platform = 'youtube' AND external_id = ? LIMIT 1",
+                (normalized_id,),
+            ).fetchone():
+                return None
+            fallback = conn.execute(
+                "SELECT page_id FROM pages WHERE page_id = ? AND archived_at IS NULL",
+                (DEFAULT_YOUTUBE_PAGE,),
+            ).fetchone()
+        return str(fallback["page_id"]) if fallback else None
 
     def user_by_id(self, user_id: str) -> dict[str, Any] | None:
         with self._connect() as conn:
@@ -327,7 +364,7 @@ class AuthStore:
                        CASE WHEN EXISTS (SELECT 1 FROM page_bans b WHERE b.page_id = p.page_id AND b.user_id = ?) THEN 'banned'
                             ELSE MAX(CASE WHEN m.role = 'author' THEN m.status END) END AS author_status
                 FROM pages p LEFT JOIN page_memberships m ON m.page_id = p.page_id AND m.user_id = ?
-                WHERE 1 = 1
+                WHERE p.archived_at IS NULL
                 GROUP BY p.page_id ORDER BY p.created_at, p.name
                 """,
                 (user_id, user_id),
@@ -370,11 +407,14 @@ class AuthStore:
     def request_or_join_page(self, *, user_id: str, page_id: str) -> str:
         now = _format_time(_utc_now())
         with self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
             if conn.execute("SELECT 1 FROM page_bans WHERE page_id = ? AND user_id = ?", (page_id, user_id)).fetchone():
                 raise PermissionError("Bạn đã bị chặn khỏi Page này.")
-            page = conn.execute("SELECT access_mode FROM pages WHERE page_id = ?", (page_id,)).fetchone()
+            page = conn.execute("SELECT access_mode, archived_at FROM pages WHERE page_id = ?", (page_id,)).fetchone()
             if page is None:
                 raise ValueError("Không tìm thấy Page.")
+            if page["archived_at"] is not None:
+                raise PageArchivedError("Page đã lưu trữ, hiện không nhận thành viên hoặc yêu cầu tham gia mới.")
             if page["access_mode"] == "open":
                 conn.execute(
                     "INSERT INTO page_memberships (user_id, page_id, role, status, created_at) VALUES (?, ?, 'author', 'active', ?) ON CONFLICT(user_id, page_id, role) DO UPDATE SET status = 'active'",
@@ -468,7 +508,7 @@ class AuthStore:
         now = _format_time(_utc_now())
         with self._connect() as conn:
             request = conn.execute(
-                "SELECT * FROM page_access_requests WHERE request_id = ? AND status = 'pending'", (request_id,)
+                "SELECT r.* FROM page_access_requests r JOIN pages p ON p.page_id = r.page_id WHERE r.request_id = ? AND r.status = 'pending' AND p.archived_at IS NULL", (request_id,)
             ).fetchone()
             if request is None:
                 return False
@@ -489,13 +529,14 @@ class AuthStore:
             return True
 
     def create_page(
-        self, *, name: str, platform: str, external_id: str, access_mode: str, created_by: str, policy_text: str = ""
+        self, *, name: str, platform: str, external_id: str, access_mode: str, created_by: str,
+        policy_text: str = "", primary_moderator_id: str | None = None,
     ) -> dict[str, Any]:
         clean_name = " ".join((name or "").split())
         if not 2 <= len(clean_name) <= 100:
             raise ValueError("Tên Page cần có từ 2 đến 100 ký tự.")
-        if platform not in {"youtube", "web", "facebook", "instagram", "tiktok"}:
-            raise ValueError("Nền tảng Page không hợp lệ.")
+        if platform not in {"youtube", "web"}:
+            raise ValueError("Page mới chỉ hỗ trợ nền tảng Website và YouTube.")
         if access_mode not in {"open", "locked"}:
             raise ValueError("Quyền truy cập Page không hợp lệ.")
         if platform == "youtube" and not (external_id or "").strip():
@@ -507,6 +548,18 @@ class AuthStore:
         page_id = f"page-{uuid.uuid4().hex[:12]}"
         now = _format_time(_utc_now())
         with self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            if primary_moderator_id:
+                moderator = conn.execute(
+                    """SELECT 1 FROM page_memberships m JOIN pages p ON p.page_id = m.page_id
+                       JOIN page_memberships admin_m ON admin_m.page_id = p.page_id
+                       WHERE m.user_id = ? AND m.role = 'moderator' AND m.status = 'active'
+                         AND admin_m.user_id = ? AND admin_m.role = 'community_admin' AND admin_m.status = 'active'
+                         AND p.archived_at IS NULL LIMIT 1""",
+                    (primary_moderator_id, created_by),
+                ).fetchone()
+                if moderator is None:
+                    raise ValueError("Chỉ chọn được tài khoản Moderator đang được phân công vào Page hoạt động.")
             conn.execute(
                 "INSERT INTO pages (page_id, name, platform, external_id, policy_text, access_mode, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                 (page_id, clean_name, platform, normalized_external_id[:300], clean_policy, access_mode, created_by, now),
@@ -515,6 +568,11 @@ class AuthStore:
                 "INSERT INTO page_memberships (user_id, page_id, role, status, created_at) VALUES (?, ?, 'community_admin', 'active', ?)",
                 (created_by, page_id, now),
             )
+            if primary_moderator_id:
+                conn.execute(
+                    "INSERT INTO page_memberships (user_id, page_id, role, status, is_primary_moderator, created_at) VALUES (?, ?, 'moderator', 'active', 1, ?)",
+                    (primary_moderator_id, page_id, now),
+                )
             row = conn.execute("SELECT * FROM pages WHERE page_id = ?", (page_id,)).fetchone()
         return dict(row)
 
@@ -558,10 +616,14 @@ class AuthStore:
             raise ValueError("Chỉ có thể phân công Author hoặc Moderator qua màn hình Page.")
         now = _format_time(_utc_now())
         with self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
             if not conn.execute("SELECT 1 FROM auth_users WHERE user_id = ?", (user_id,)).fetchone():
                 raise ValueError("Không tìm thấy tài khoản.")
-            if not conn.execute("SELECT 1 FROM pages WHERE page_id = ?", (page_id,)).fetchone():
+            page = conn.execute("SELECT archived_at FROM pages WHERE page_id = ?", (page_id,)).fetchone()
+            if page is None:
                 raise ValueError("Không tìm thấy Page.")
+            if page["archived_at"] is not None:
+                raise PageArchivedError("Không thể phân công thành viên vào Page đã lưu trữ.")
             if role == "author" and conn.execute(
                 "SELECT 1 FROM page_bans WHERE page_id = ? AND user_id = ?",
                 (page_id, user_id),
@@ -597,15 +659,15 @@ class AuthStore:
             for row in rows:
                 memberships = conn.execute(
                     f"""
-                    SELECT m.page_id, p.name AS page_name, p.platform, m.role, m.status,
+                    SELECT m.page_id, p.name AS page_name, p.platform, p.archived_at, m.role, m.status,
                            m.is_primary_moderator
                     FROM page_memberships m JOIN pages p ON p.page_id = m.page_id
                     WHERE m.user_id = ? AND m.page_id IN ({placeholders})
                     ORDER BY p.name, m.role
                     """, (row["user_id"], *managed_page_ids)
                 ).fetchall()
-                active = any(item["status"] == "active" for item in memberships)
-                pending = any(item["status"] == "pending" for item in memberships)
+                active = any(item["status"] == "active" and item["archived_at"] is None for item in memberships)
+                pending = any(item["status"] == "pending" and item["archived_at"] is None for item in memberships)
                 result.append({
                     "user_id": str(row["user_id"]),
                     "display_name": str(row["display_name"]),
@@ -674,8 +736,9 @@ class AuthStore:
         with self._connect() as conn:
             row = conn.execute(
                 """
-                SELECT 1 FROM page_memberships m
+                SELECT 1 FROM page_memberships m JOIN pages p ON p.page_id = m.page_id
                 WHERE m.user_id = ? AND m.page_id = ? AND m.status = 'active'
+                  AND (p.archived_at IS NULL OR m.role = 'community_admin')
                   AND (m.role != 'author' OR NOT EXISTS (
                       SELECT 1 FROM page_bans b WHERE b.page_id = m.page_id AND b.user_id = m.user_id
                   ))

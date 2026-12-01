@@ -36,6 +36,10 @@ LLM_RETRY_ONCE_ERRORS = {
 }
 
 
+class PageDeletionInProgressError(RuntimeError):
+    """Raised when a Page still has an analysis request in flight."""
+
+
 def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -64,6 +68,18 @@ class SafeSpaceStore:
         conn = sqlite3.connect(str(self.db_path), check_same_thread=False)
         conn.row_factory = sqlite3.Row
         return conn
+
+    @staticmethod
+    def _active_page_filter(conn: sqlite3.Connection, comment_alias: str = "comments") -> str:
+        pages_table = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'pages'"
+        ).fetchone()
+        if pages_table is None:
+            return ""
+        return (
+            f" AND EXISTS (SELECT 1 FROM pages active_page "
+            f"WHERE active_page.page_id = {comment_alias}.page_id AND active_page.archived_at IS NULL)"
+        )
 
     def _init_db(self) -> None:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -289,6 +305,21 @@ class SafeSpaceStore:
         payload_hash = hashlib.sha256(clean_body.encode("utf-8")).hexdigest()
 
         with self._lock, self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            pages_table = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'pages'"
+            ).fetchone()
+            if pages_table:
+                page = conn.execute(
+                    "SELECT archived_at FROM pages WHERE page_id = ?", (page_id,)
+                ).fetchone()
+                if page is None:
+                    return 404, {"code": "PAGE_NOT_FOUND", "message": "Không tìm thấy Page."}, False
+                if page["archived_at"] is not None:
+                    return 409, {
+                        "code": "PAGE_ARCHIVED",
+                        "message": "Page đã lưu trữ, hiện không nhận bình luận mới.",
+                    }, False
             existing = conn.execute(
                 "SELECT * FROM comments WHERE idempotency_key = ?",
                 (idempotency_key,),
@@ -426,11 +457,12 @@ class SafeSpaceStore:
             model_limit = min(MODEL_BATCH_SIZE, limit - processed)
             claimed_rows = []
             with self._lock, self._connect() as conn:
+                active_page_filter = self._active_page_filter(conn)
                 rows = conn.execute(
-                    """
+                    f"""
                     SELECT comment_id, body, source, video_id
                     FROM comments
-                    WHERE analysis_status = 'PENDING'
+                    WHERE analysis_status = 'PENDING'{active_page_filter}
                     ORDER BY created_at, comment_id
                     LIMIT ?
                     """,
@@ -473,20 +505,101 @@ class SafeSpaceStore:
             processed += len(claimed_rows)
 
         with self._lock, self._connect() as conn:
+            active_page_filter = self._active_page_filter(conn)
             more_pending = conn.execute(
-                "SELECT 1 FROM comments WHERE analysis_status = 'PENDING' LIMIT 1"
+                f"SELECT 1 FROM comments WHERE analysis_status = 'PENDING'{active_page_filter} LIMIT 1"
             ).fetchone()
         if more_pending:
             self.work_available.set()
         return processed
+
+    def set_page_archived(self, page_id: str, archived: bool) -> bool:
+        """Pause or restore one Page while retaining its comments and memberships."""
+        with self._lock, self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute("SELECT page_id FROM pages WHERE page_id = ?", (page_id,)).fetchone()
+            if row is None:
+                return False
+            archived_at = _utc_now() if archived else None
+            conn.execute("UPDATE pages SET archived_at = ? WHERE page_id = ?", (archived_at, page_id))
+        if not archived:
+            self.work_available.set()
+            self.llm_work_available.set()
+        return True
+
+    def delete_page(self, page_id: str) -> dict[str, int] | None:
+        """Permanently remove a Page and its SafeSpace-owned records atomically."""
+        with self._lock, self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            page = conn.execute(
+                "SELECT page_id, platform, external_id FROM pages WHERE page_id = ?", (page_id,)
+            ).fetchone()
+            if page is None:
+                return None
+
+            busy = conn.execute(
+                """
+                SELECT COUNT(*) FROM comments
+                WHERE page_id = ? AND (analysis_status = 'PROCESSING' OR llm_status = 'PROCESSING')
+                """,
+                (page_id,),
+            ).fetchone()[0]
+            if int(busy):
+                raise PageDeletionInProgressError(
+                    "Page đang có bình luận được model hoặc LLM xử lý. Hãy đợi xử lý xong rồi xóa lại."
+                )
+
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS deleted_pages (
+                    page_id TEXT PRIMARY KEY,
+                    platform TEXT NOT NULL,
+                    external_id TEXT NOT NULL DEFAULT '',
+                    deleted_at TEXT NOT NULL
+                )
+                """
+            )
+            conn.execute(
+                "INSERT OR REPLACE INTO deleted_pages (page_id, platform, external_id, deleted_at) VALUES (?, ?, ?, ?)",
+                (page_id, page["platform"], page["external_id"], _utc_now()),
+            )
+
+            counts = {
+                "comments": int(conn.execute("SELECT COUNT(*) FROM comments WHERE page_id = ?", (page_id,)).fetchone()[0]),
+                "posts": int(conn.execute("SELECT COUNT(*) FROM page_posts WHERE page_id = ?", (page_id,)).fetchone()[0]),
+                "cases": int(conn.execute("SELECT COUNT(*) FROM moderation_cases WHERE comment_id IN (SELECT comment_id FROM comments WHERE page_id = ?)", (page_id,)).fetchone()[0]),
+                "decisions": int(conn.execute("SELECT COUNT(*) FROM moderation_decisions WHERE case_id IN (SELECT case_id FROM moderation_cases WHERE comment_id IN (SELECT comment_id FROM comments WHERE page_id = ?))", (page_id,)).fetchone()[0]),
+                "appeals": int(conn.execute("SELECT COUNT(*) FROM moderation_appeals WHERE comment_id IN (SELECT comment_id FROM comments WHERE page_id = ?)", (page_id,)).fetchone()[0]),
+            }
+
+            conn.execute(
+                "DELETE FROM moderation_appeals WHERE comment_id IN (SELECT comment_id FROM comments WHERE page_id = ?)",
+                (page_id,),
+            )
+            conn.execute(
+                "DELETE FROM moderation_decisions WHERE case_id IN (SELECT case_id FROM moderation_cases WHERE comment_id IN (SELECT comment_id FROM comments WHERE page_id = ?))",
+                (page_id,),
+            )
+            conn.execute(
+                "DELETE FROM moderation_cases WHERE comment_id IN (SELECT comment_id FROM comments WHERE page_id = ?)",
+                (page_id,),
+            )
+            conn.execute("DELETE FROM comments WHERE page_id = ?", (page_id,))
+            conn.execute("DELETE FROM page_posts WHERE page_id = ?", (page_id,))
+            conn.execute("DELETE FROM page_access_requests WHERE page_id = ?", (page_id,))
+            conn.execute("DELETE FROM page_bans WHERE page_id = ?", (page_id,))
+            conn.execute("DELETE FROM page_memberships WHERE page_id = ?", (page_id,))
+            conn.execute("DELETE FROM pages WHERE page_id = ?", (page_id,))
+        return counts
 
     def process_pending_llm_batch(self, batch_size: int = MAX_LLM_CONCURRENCY) -> int:
         """Check only model-held comments, with at most two provider requests in flight."""
         limit = max(1, min(int(batch_size), MAX_LLM_CONCURRENCY))
         if self.openrouter is None or not self.openrouter.configured:
             with self._lock, self._connect() as conn:
+                active_page_filter = self._active_page_filter(conn)
                 rows = conn.execute(
-                    "SELECT comment_id FROM comments WHERE llm_status = 'PENDING' ORDER BY created_at, comment_id LIMIT ?",
+                    f"SELECT comment_id FROM comments WHERE llm_status = 'PENDING'{active_page_filter} ORDER BY created_at, comment_id LIMIT ?",
                     (limit,),
                 ).fetchall()
                 for row in rows:
@@ -498,12 +611,13 @@ class SafeSpaceStore:
 
         claimed_rows = []
         with self._lock, self._connect() as conn:
+            active_page_filter = self._active_page_filter(conn, "c")
             rows = conn.execute(
-                """
+                f"""
                 SELECT c.comment_id, c.body, c.llm_attempts, COALESCE(p.policy_text, '') AS policy_text
                 FROM comments c LEFT JOIN pages p ON p.page_id = c.page_id
                 WHERE c.llm_status = 'PENDING' AND c.analysis_status = 'COMPLETED'
-                    AND c.content_status = 'HELD'
+                    AND c.content_status = 'HELD'{active_page_filter}
                 ORDER BY c.created_at, c.comment_id LIMIT ?
                 """,
                 (limit,),
@@ -542,8 +656,9 @@ class SafeSpaceStore:
                 self._save_llm_result(comment_id=row["comment_id"], result=result, error=error)
 
         with self._lock, self._connect() as conn:
+            active_page_filter = self._active_page_filter(conn)
             more_pending = conn.execute(
-                "SELECT 1 FROM comments WHERE llm_status = 'PENDING' LIMIT 1"
+                f"SELECT 1 FROM comments WHERE llm_status = 'PENDING'{active_page_filter} LIMIT 1"
             ).fetchone()
         if more_pending:
             self.llm_work_available.set()
@@ -1111,6 +1226,12 @@ class SafeSpaceStore:
             "comment_count": 0,
         }
         with self._lock, self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            page = conn.execute("SELECT archived_at FROM pages WHERE page_id = ?", (page_id,)).fetchone()
+            if page is None:
+                raise ValueError("Không tìm thấy Page.")
+            if page["archived_at"] is not None:
+                raise ValueError("Page đã lưu trữ, hiện không nhận bài viết mới.")
             conn.execute(
                 "INSERT INTO page_posts (post_id, page_id, author_id, author_name, title, body, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (post["post_id"], page_id, author_id, author_name, post["title"], post["body"], post["created_at"]),
