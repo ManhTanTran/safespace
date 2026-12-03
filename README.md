@@ -6,9 +6,9 @@ SafeSpace là prototype kiểm duyệt bình luận theo Page, với ba vai trò
 
 | Vai trò | Chức năng |
 | --- | --- |
-| **Community Admin** | Tạo và quản lý Page Website/YouTube; cấu hình Page mở hoặc khóa, quy tắc cộng đồng; tạo tài khoản Moderator, phân công một hoặc nhiều Moderator và chọn Moderator chính; quản lý thành viên và duyệt/từ chối yêu cầu tham gia Page khóa; đăng bài viết trên Page Website; lưu trữ, khôi phục hoặc xóa Page; phân công Moderator khác xem kháng nghị. |
+| **Community Admin** | Tạo và quản lý Page Website/YouTube; cấu hình Page mở hoặc khóa, quy tắc cộng đồng; tạo tài khoản Moderator, phân công một hoặc nhiều Moderator; quản lý thành viên và duyệt/từ chối yêu cầu tham gia Page khóa; đăng bài viết trên Page Website; lưu trữ, khôi phục hoặc xóa Page; phân công Moderator khác xem kháng nghị. |
 | **Moderator** | Xem hàng đợi của các Page được giao; xem nhãn và điểm từ model cùng ý kiến tham khảo của LLM; ghi quyết định cuối cùng **Approve**, **Hide** hoặc **Escalate** kèm giải thích; xem Author và lịch sử bình luận bị ẩn, cấm Author khỏi Page khi cần; xử lý kháng nghị được phân công; xuất CSV các quyết định ẩn trên Page YouTube để thao tác thủ công. |
-| **Author** | Đăng ký tài khoản; khám phá Page, tự tham gia Page mở hoặc gửi yêu cầu vào Page khóa; đọc bài viết và thảo luận của Page; gửi bình luận và theo dõi trạng thái trong **Bình luận của tôi**; gửi kháng nghị một lần cho quyết định cuối cùng trên bình luận của mình. |
+| **Author** | Đăng ký tài khoản; khám phá Page, tự tham gia Page mở hoặc gửi yêu cầu vào Page khóa; đọc bài viết và thảo luận của Page; gửi bình luận và theo dõi trạng thái trong **Bình luận của tôi**; gửi một kháng nghị cho bình luận của mình đã bị ẩn. |
 
 Community Admin chỉ có quyền kiểm duyệt bình luận nếu được cấp thêm tư cách Moderator trên Page. Quyết định moderation thuộc về con người; model và LLM chỉ hỗ trợ đánh giá.
 
@@ -19,7 +19,7 @@ SafeSpace hiện hỗ trợ hai loại Page:
 - **Website:** Community Admin hoặc Moderator đăng bài viết; Author đọc bài và bình luận theo từng bài viết.
 - **YouTube:** Page SafeSpace gắn với một video YouTube. Extension thu thập bình luận vào SafeSpace để xử lý; Moderator có thể xuất các quyết định ẩn để thực hiện thao tác trên YouTube thủ công. SafeSpace không tự ẩn hoặc xóa bình luận trên YouTube.
 
-Bình luận từ Author và YouTube đi qua model trước. Bình luận được model đánh giá sạch có thể hiển thị; bình luận bị gắn cờ được giữ lại để LLM đưa ý kiến thứ hai và Moderator quyết định. LLM không tự đăng, ẩn hoặc đưa ra quyết định moderation cuối cùng.
+Bình luận từ Author và YouTube đi qua model trước. Bình luận được model đánh giá sạch có thể hiển thị; bình luận bị gắn cờ được giữ lại để LLM đưa ý kiến thứ hai và Moderator quyết định. LLM không tự đăng, ẩn hoặc đưa ra quyết định moderation cuối cùng. Khi chưa nạp được model, bình luận chờ Moderator kiểm tra.
 
 ## Chạy cục bộ trên Windows
 

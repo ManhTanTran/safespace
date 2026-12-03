@@ -546,7 +546,13 @@ class ToxicityAnalyzer:
                 return self._inference_failed(exc)
 
         scores = self._heuristic_scores(cleaned)
-        return self._route_scores(scores, self.release_id, "heuristic_fallback")
+        signals = self._route_scores(scores, self.release_id, self.mode)
+        return AnalysisOutcome(
+            analysis_status="FAILED", content_status="PENDING", scores=scores,
+            flagged_labels=signals.flagged_labels, priority=signals.priority,
+            reason="Chưa nạp model ML. Bình luận đang chờ Moderator kiểm tra.",
+            release_id=self.release_id, score_source=self.mode,
+        )
 
     def analyze_batch(self, texts: list[str]) -> list[AnalysisOutcome]:
         """Analyze a queue slice while respecting the ML contract's 16-text limit."""

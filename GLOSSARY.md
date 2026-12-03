@@ -43,5 +43,5 @@ The recorded action and reason chosen by a Moderator. Model and LLM outputs are 
 _Avoid_: AI decision
 
 **Appeal**:
-A request from an Author to review one moderation decision on their own comment. A decision can be appealed once.
+A request from an Author to review one moderation decision on their own comment. A hidden comment can be appealed once.
 _Avoid_: Retry

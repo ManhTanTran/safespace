@@ -41,7 +41,7 @@ Implemented in the local SQLite prototype:
 - Existing Author and Moderator accounts are preserved and receive matching memberships on the seeded demo Pages during startup migration.
 - Community Admin can create Pages, set open/locked access, assign existing Authors or Moderators, create Moderator accounts with a one-time temporary password, reset a Moderator password, and review locked-Page join requests.
 - Community Admin can update a Page's name, linked YouTube video and access mode; remove Author/Moderator membership; search accounts visible through managed Pages; and see pending join requests or appeals needing assignment.
-- Moderators can be assigned to several Pages, with one primary Moderator per Page. Their queue, pipeline, LLM retry, comment feed, and decision endpoint are scoped to assigned Pages.
+- Moderators can be assigned to several Pages, with equal permissions on the same Page. Their queue, pipeline, LLM retry, comment feed, and decision endpoint are scoped to assigned Pages.
 - Moderator review is split into YouTube Pages and SafeSpace-managed Pages. A moderator without an assigned Page sees no review cases.
 - Authors can choose a Page when submitting an internal SafeSpace comment. YouTube comments are associated with a Page when the Page's configured external ID matches the collected video ID; unmatched imports go to the seeded YouTube demo Page.
 - Authors can see their comment status, English model/LLM labels, Vietnamese LLM explanation and exact evidence/policy references when available, and the Moderator's final decision explanation. Authors can submit one appeal for their own final decision.
@@ -57,7 +57,7 @@ Page policy text is provided directly to LLM as bounded context and any returned
 ## Page membership and assignment
 
 - A Page can have multiple Moderators, and a Moderator can serve multiple Pages.
-- A Page has at most one **primary Moderator** and may have additional **support Moderators**. Membership can remain unassigned during setup; the Community Admin is responsible for resolving unassigned queues.
+- A Page can have multiple Moderators with the same permissions. Membership can remain unassigned during setup; the Community Admin is responsible for resolving unassigned queues.
 - Authors can join an open Page directly. A locked Page requires an Admin approval before the Author can submit comments.
 - Community Admin membership is scoped to managed Pages. An Admin can moderate only if they also receive a Moderator membership.
 - Each Moderator is a separate human account; shared Moderator accounts are not allowed.

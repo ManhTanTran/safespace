@@ -19,7 +19,7 @@ from .local_env import load_local_env
 load_local_env()
 
 from .storage import PageDeletionInProgressError, SafeSpaceStore
-from .auth import AUTH, DEFAULT_MODERATOR_TEMP_PASSWORD, PageArchivedError, SESSION_LIFETIME
+from .auth import AUTH, DEFAULT_MODERATOR_TEMP_PASSWORD, PageArchivedError, PageSettingsConflict, SESSION_LIFETIME
 from .openrouter_client import OpenRouterClient
 from .model_tests import get_model_test, start_model_test
 
@@ -291,21 +291,20 @@ class SafeSpaceRequestHandler(BaseHTTPRequestHandler):
                 page = AUTH.get_page(page_id)
                 if page is None:
                     continue
-                primary = next((
-                    member for member in AUTH.list_page_members(page_id)
-                    if member["role"] == "moderator"
-                    and member["status"] == "active"
-                    and bool(member["is_primary_moderator"])
-                ), None)
+                moderators = [
+                    {
+                        "user_id": str(member["user_id"]),
+                        "display_name": str(member["display_name"]),
+                    }
+                    for member in AUTH.list_page_members(page_id)
+                    if member["role"] == "moderator" and member["status"] == "active"
+                ]
                 items.append({
                     "page_id": page_id,
                     "page_name": str(page["name"]),
                     "platform": str(page["platform"]),
                     "pending_comments": open_counts.get(page_id, 0),
-                    "primary_moderator": ({
-                        "user_id": str(primary["user_id"]),
-                        "display_name": str(primary["display_name"]),
-                    } if primary else None),
+                    "moderators": moderators,
                 })
             self._send_json(200, {"items": items})
             return
@@ -626,7 +625,6 @@ class SafeSpaceRequestHandler(BaseHTTPRequestHandler):
                     access_mode=str(body.get("access_mode", "open")),
                     policy_text=str(body.get("policy_text", "")),
                     created_by=str(admin["user_id"]),
-                    primary_moderator_id=str(body.get("primary_moderator_id") or "").strip() or None,
                 )
             except ValueError as exc:
                 self._send_json(422, {"code": "INVALID_PAGE", "message": str(exc)})
@@ -659,12 +657,17 @@ class SafeSpaceRequestHandler(BaseHTTPRequestHandler):
             if self._require_role("community_admin", page_id) is None:
                 return
             try:
-                updated = AUTH.update_page_settings(
-                    page_id=page_id,
-                    name=str(body.get("name", "")),
-                    external_id=str(body.get("external_id", "")),
-                    access_mode=str(body.get("access_mode", "")),
-                )
+                if "changes" in body:
+                    changes, expected = body["changes"], body.get("expected")
+                    if not isinstance(changes, dict) or not isinstance(expected, dict):
+                        raise ValueError("Cần có thiết lập đã sửa và giá trị gốc.")
+                else:
+                    changes = {field: str(body.get(field, "")) for field in ("name", "external_id", "access_mode")}
+                    expected = None
+                updated = AUTH.update_page_settings(page_id=page_id, changes=changes, expected=expected)
+            except PageSettingsConflict as exc:
+                self._send_json(409, {"code": "PAGE_SETTINGS_CONFLICT", "message": str(exc)})
+                return
             except PageArchivedError as exc:
                 self._send_json(409, {"code": "PAGE_ARCHIVED", "message": str(exc)})
                 return
@@ -772,7 +775,6 @@ class SafeSpaceRequestHandler(BaseHTTPRequestHandler):
                     user_id=str(body.get("user_id", "")),
                     page_id=page_id,
                     role=role,
-                    is_primary=bool(body.get("is_primary", False)),
                 )
             except PageArchivedError as exc:
                 self._send_json(409, {"code": "PAGE_ARCHIVED", "message": str(exc)})
@@ -825,9 +827,13 @@ class SafeSpaceRequestHandler(BaseHTTPRequestHandler):
             admin = self._require_role("community_admin", page_id)
             if admin is None:
                 return
-            approved = str(body.get("decision", "")) == "approve"
+            decision = body.get("decision")
+            if decision not in ("approve", "reject"):
+                self._send_json(422, {"code": "INVALID_DECISION", "message": "Hãy chọn chấp thuận hoặc từ chối."})
+                return
+            approved = decision == "approve"
             if not AUTH.decide_page_request(
-                admin_id=str(admin["user_id"]), request_id=unquote(match_resolve_request.group(2)), approve=approved
+                admin_id=str(admin["user_id"]), page_id=page_id, request_id=unquote(match_resolve_request.group(2)), approve=approved
             ):
                 self._send_json(404, {"code": "REQUEST_NOT_FOUND", "message": "Yêu cầu đã được xử lý hoặc không thuộc Page này."})
                 return
@@ -851,7 +857,6 @@ class SafeSpaceRequestHandler(BaseHTTPRequestHandler):
                     display_name=str(body.get("display_name") or username),
                     password=temporary_password,
                     page_id=page_id,
-                    is_primary=bool(body.get("is_primary", False)),
                 )
             except PageArchivedError as exc:
                 self._send_json(409, {"code": "PAGE_ARCHIVED", "message": str(exc)})

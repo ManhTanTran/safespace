@@ -16,7 +16,7 @@ import {
 type Platform = 'YouTube' | 'Facebook' | 'Instagram' | 'TikTok';
 type PlatformFilter = 'Tất cả' | Platform;
 
-type TeamMember = { name: string; initials: string; role?: 'Chính' | 'Hỗ trợ' };
+type TeamMember = { name: string; initials: string };
 type DemoPage = {
   id: string;
   platform: Platform;
@@ -42,29 +42,29 @@ const INITIAL_PAGES: DemoPage[] = [
   {
     id: 'youtube-gaming', platform: 'YouTube', name: 'SafeSpace Gaming', handle: '@safespacegaming',
     sourceLabel: 'YouTube Extension', commentsToday: 128, awaitingReview: 18,
-    moderators: [{ name: 'Linh Nguyễn', initials: 'LN', role: 'Chính' }, { name: 'Alex Trần', initials: 'AT', role: 'Hỗ trợ' }], authors: [],
+    moderators: [{ name: 'Linh Nguyễn', initials: 'LN' }, { name: 'Alex Trần', initials: 'AT' }], authors: [],
   },
   {
     id: 'youtube-design', platform: 'YouTube', name: 'SafeSpace Design', handle: '@safespacedesign',
     sourceLabel: 'YouTube Extension', commentsToday: 54, awaitingReview: 7,
-    moderators: [{ name: 'Alex Trần', initials: 'AT', role: 'Chính' }, { name: 'Linh Nguyễn', initials: 'LN', role: 'Hỗ trợ' }], authors: [],
+    moderators: [{ name: 'Alex Trần', initials: 'AT' }, { name: 'Linh Nguyễn', initials: 'LN' }], authors: [],
   },
   {
     id: 'facebook-community', platform: 'Facebook', name: 'Cộng đồng SafeSpace', handle: 'facebook.com/safespace.community',
     sourceLabel: 'Bài đăng trên Page', commentsToday: 86, awaitingReview: 12,
-    moderators: [{ name: 'Linh Nguyễn', initials: 'LN', role: 'Chính' }, { name: 'Trang Lê', initials: 'TL', role: 'Hỗ trợ' }],
+    moderators: [{ name: 'Linh Nguyễn', initials: 'LN' }, { name: 'Trang Lê', initials: 'TL' }],
     authors: [{ name: 'Mai Anh', initials: 'MA' }, { name: 'Huy Phạm', initials: 'HP' }, { name: 'An Võ', initials: 'AV' }],
   },
   {
     id: 'instagram-design', platform: 'Instagram', name: 'SafeSpace Studio', handle: '@safespace.studio',
     sourceLabel: 'Bài viết và Reels', commentsToday: 42, awaitingReview: 5,
-    moderators: [{ name: 'Minh Đỗ', initials: 'MĐ', role: 'Chính' }, { name: 'Linh Nguyễn', initials: 'LN', role: 'Hỗ trợ' }],
+    moderators: [{ name: 'Minh Đỗ', initials: 'MĐ' }, { name: 'Linh Nguyễn', initials: 'LN' }],
     authors: [{ name: 'Mai Anh', initials: 'MA' }, { name: 'Hoa Nguyễn', initials: 'HN' }, { name: 'Duy Trần', initials: 'DT' }],
   },
   {
     id: 'tiktok-clips', platform: 'TikTok', name: 'SafeSpace Clips', handle: '@safespace.clips',
     sourceLabel: 'Video TikTok', commentsToday: 73, awaitingReview: 9,
-    moderators: [{ name: 'Alex Trần', initials: 'AT', role: 'Chính' }, { name: 'Minh Đỗ', initials: 'MĐ', role: 'Hỗ trợ' }],
+    moderators: [{ name: 'Alex Trần', initials: 'AT' }, { name: 'Minh Đỗ', initials: 'MĐ' }],
     authors: [{ name: 'Huy Phạm', initials: 'HP' }, { name: 'Hoa Nguyễn', initials: 'HN' }],
   },
 ];
@@ -114,7 +114,7 @@ export function PageDirectoryDemo() {
       sourceLabel: newPlatform === 'YouTube' ? 'YouTube Extension' : 'Bình luận trên Page',
       commentsToday: 0,
       awaitingReview: 0,
-      moderators: [{ name: 'Linh Nguyễn', initials: 'LN', role: 'Chính' }],
+      moderators: [{ name: 'Linh Nguyễn', initials: 'LN' }],
       authors: newPlatform === 'YouTube' ? [] : [{ name: 'Mai Anh', initials: 'MA' }],
     };
     setPages((current) => [page, ...current]);
@@ -131,7 +131,7 @@ export function PageDirectoryDemo() {
         <div>
           <div className="eyebrow"><span className="eyebrow-line" /> QUẢN LÝ CỘNG ĐỒNG</div>
           <h1 id="page-directory-title">Kênh &amp; Page</h1>
-          <p>Một moderator có thể quản lý nhiều Page; mỗi Page có người phụ trách và người hỗ trợ.</p>
+          <p>Một moderator có thể quản lý nhiều Page; các moderator trên cùng một Page có quyền ngang nhau.</p>
         </div>
         <button type="button" className="button-primary page-create-button" onClick={() => { setCreating((value) => !value); setNotice(''); }} aria-expanded={creating}>
           <Plus size={16} /> {creating ? 'Đóng form' : 'Tạo Page demo'}
@@ -200,7 +200,7 @@ function PageDetails({ page }: { page: DemoPage }) {
       <div className="page-detail-source"><span>Nguồn bình luận</span><strong>{page.sourceLabel}</strong></div>
       <div className="page-detail-metrics"><div><strong>{page.commentsToday}</strong><span>Comment hôm nay</span></div><div><strong>{page.awaitingReview}</strong><span>Đang chờ duyệt</span></div></div>
 
-      <section className="page-team-section"><div className="page-detail-section-heading"><h3>Moderator phụ trách</h3><span>{page.moderators.length}</span></div><div className="page-team-list">{page.moderators.map((member) => <div className="page-team-member" key={member.name}><span className="page-member-avatar moderator">{member.initials}</span><span><strong>{member.name}</strong><small>{member.role === 'Chính' ? 'Moderator chính' : 'Moderator hỗ trợ'}</small></span>{member.role === 'Chính' && <span className="primary-role">Chính</span>}</div>)}</div><p className="page-team-note">Moderator có thể được phân công ở nhiều Page để chia sẻ tải và hỗ trợ nhau.</p></section>
+      <section className="page-team-section"><div className="page-detail-section-heading"><h3>Moderator phụ trách</h3><span>{page.moderators.length}</span></div><div className="page-team-list">{page.moderators.map((member) => <div className="page-team-member" key={member.name}><span className="page-member-avatar moderator">{member.initials}</span><span><strong>{member.name}</strong><small>Moderator</small></span></div>)}</div><p className="page-team-note">Moderator có thể được phân công ở nhiều Page để chia sẻ tải và hỗ trợ nhau.</p></section>
 
       <section className="page-team-section"><div className="page-detail-section-heading"><h3>{isYouTube ? 'Nguồn tác giả bình luận' : 'Author tham gia Page'}</h3><span>{isYouTube ? 'YouTube' : page.authors.length}</span></div>{isYouTube ? <div className="page-author-empty"><MessageCircle size={15} /><span>Comment YouTube được lấy từ kênh qua Extension; không cần Author tham gia Page.</span></div> : <div className="page-author-chips">{page.authors.map((member) => <span className="page-author-chip" key={member.name}><span className="page-member-avatar author">{member.initials}</span>{member.name}</span>)}</div>}<p className="page-team-note">Author có thể tham gia nhiều Page và chọn nơi gửi bình luận.</p></section>
 

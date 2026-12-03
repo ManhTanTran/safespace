@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   ArrowDownUp,
   ArrowUpRight,
@@ -41,6 +41,7 @@ import {
 import type { ReactNode } from 'react';
 import { apiFetch, AuthScreen, AuthShell, AuthorWorkspace, BACKEND_URL, ForcedPasswordChange, THEME_STORAGE_KEY, userInitials, type AuthUser } from './AuthWorkspace';
 import { AdminWorkspace } from './AdminWorkspace';
+import { useWorkspaceTransition } from './useWorkspaceTransition';
 import { PipelineDemoPage } from './PipelineDemo';
 import { llmErrorMessage, type PipelineComment } from './PipelineLive';
 import { LlmExplanation, type LlmEvidenceItem, type LlmPolicyReference } from './LlmExplanation';
@@ -51,7 +52,7 @@ import { AdminDashboardPreview } from './AdminDashboardPreview';
 import { ModeratorAuthorsPage } from './ModeratorAuthorsPage';
 
 type Status = 'needs-review' | 'decided';
-type FilterKey = 'all' | 'needs-review' | 'high-priority' | 'decided';
+type FilterKey = 'all' | 'needs-review' | 'appeals' | 'high-priority' | 'decided';
 type QueueOrder = 'priority' | 'oldest' | 'newest';
 type Decision = 'Approved' | 'Hidden' | 'Needs further review';
 type WorkspaceMode = 'moderation' | 'system';
@@ -121,19 +122,17 @@ type ReviewCase = {
   llm_moderator_checks?: string[] | null;
   llm_cost_usd?: number | null;
   llm_error_code?: string | null;
-};
-
-type ModeratorAppeal = {
-  appeal_id: string;
-  case_id: string;
-  comment_id: string;
-  appeal_reason: string;
-  created_at: string;
-  video_id: string;
-  comment_author: string;
-  body: string;
-  original_decision: string;
-  original_explanation: string;
+  appeal_id?: string | null;
+  appeal_status?: 'PENDING_ASSIGNMENT' | 'ASSIGNED' | 'RESOLVED' | null;
+  appeal_reason?: string | null;
+  appeal_outcome?: string | null;
+  appeal_explanation?: string | null;
+  appeal_created_at?: string | null;
+  appeal_updated_at?: string | null;
+  appeal_original_decision?: string | null;
+  appeal_original_explanation?: string | null;
+  appeal_assigned_to?: string | null;
+  appeal_reviewer_name?: string | null;
 };
 
 type ModeratorPageSummary = {
@@ -141,7 +140,7 @@ type ModeratorPageSummary = {
   page_name: string;
   platform: string;
   pending_comments: number;
-  primary_moderator: { user_id: string; display_name: string } | null;
+  moderators: { user_id: string; display_name: string }[];
 };
 
 type FeedComment = {
@@ -327,6 +326,7 @@ const seedCases: ReviewCase[] = [
 const filters: { id: FilterKey; label: string }[] = [
   { id: 'all', label: 'Tất cả' },
   { id: 'needs-review', label: 'Cần xem xét' },
+  { id: 'appeals', label: 'Kháng nghị' },
   { id: 'high-priority', label: 'Ưu tiên cao' },
   { id: 'decided', label: 'Đã quyết định' },
 ];
@@ -437,6 +437,7 @@ function ModeratorWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUser; 
     device: string;
   } | null>(null);
   const [totalIngested, setTotalIngested] = useState(0);
+  const [totalIngestedPageId, setTotalIngestedPageId] = useState('');
   const [pendingAnalysis, setPendingAnalysis] = useState(0);
   const [processingAnalysis, setProcessingAnalysis] = useState(0);
   const [pendingLlm, setPendingLlm] = useState(0);
@@ -446,8 +447,7 @@ function ModeratorWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUser; 
   const [filter, setFilter] = useState<FilterKey>('all');
   const [queueOrder, setQueueOrder] = useState<QueueOrder>('priority');
   const [query, setQuery] = useState('');
-  const [decisionAction, setDecisionAction] = useState<Decision | null>(null);
-  const [decisionExplanation, setDecisionExplanation] = useState('');
+  const [decisionDraft, setDecisionDraft] = useState<{ caseId: string; action: Decision | null; explanation: string } | null>(null);
   const [banReason, setBanReason] = useState('');
   const [banReasonError, setBanReasonError] = useState('');
   const [banFormOpen, setBanFormOpen] = useState(false);
@@ -459,12 +459,11 @@ function ModeratorWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUser; 
     () => user.memberships?.filter((membership) => membership.role === 'moderator' && membership.status === 'active') ?? [],
     [user.memberships],
   );
+  const queueMotion = useWorkspaceTransition(filter);
   const [activePageId, setActivePageId] = useState(() => user.memberships?.find((membership) => membership.role === 'moderator' && membership.status === 'active')?.page_id ?? '');
   const [pipelineComments, setPipelineComments] = useState<PipelineComment[]>([]);
-  const [moderatorAppeals, setModeratorAppeals] = useState<ModeratorAppeal[]>([]);
   const [pipelineTotal, setPipelineTotal] = useState(0);
   const [pipelinePageId, setPipelinePageId] = useState('');
-  const [appealsPageId, setAppealsPageId] = useState('');
   const [pageSummaries, setPageSummaries] = useState<ModeratorPageSummary[]>([]);
   const [pageSummaryLoading, setPageSummaryLoading] = useState(true);
   const [pageSummaryError, setPageSummaryError] = useState('');
@@ -526,30 +525,43 @@ function ModeratorWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUser; 
       : 'SafeSpace · Moderation workspace';
   }, [workspaceMode]);
 
+  const syncScope = useMemo(() => ({ activePageId, queueOrder }), [activePageId, queueOrder]);
+  const currentSyncScope = useRef<typeof syncScope | null>(null);
+  const syncSequence = useRef(0);
+  const appliedSync = useRef(0);
+  useLayoutEffect(() => {
+    currentSyncScope.current = syncScope;
+    return () => { currentSyncScope.current = null; };
+  }, [syncScope]);
+
   const syncWithBackend = useCallback(async (showFeedback = false) => {
+    if (currentSyncScope.current !== syncScope) return;
+    const sequence = ++syncSequence.current;
+    const isCurrent = () => currentSyncScope.current === syncScope && sequence >= appliedSync.current;
     if (!activePageId) {
       setBackendOnline(false);
       setLiveCases([]);
+      setTotalIngested(0);
+      setTotalIngestedPageId('');
       setPipelineComments([]);
       setPipelineTotal(0);
       setPipelinePageId('');
-      setModeratorAppeals([]);
-      setAppealsPageId('');
       setPageSummaries([]);
       setPageSummaryLoading(false);
       return;
     }
     try {
-      const [queueRes, feedRes, healthRes, pipelineRes, appealRes, pageSummaryRes] = await Promise.all([
+      const [queueRes, feedRes, healthRes, pipelineRes, pageSummaryRes] = await Promise.all([
         apiFetch(`${BACKEND_URL}/api/moderation/queue?order=${queueOrder}&page_id=${encodeURIComponent(activePageId)}`),
         apiFetch(`${BACKEND_URL}/api/comments/feed?page_id=${encodeURIComponent(activePageId)}`),
         apiFetch(`${BACKEND_URL}/health`),
         apiFetch(`${BACKEND_URL}/api/pipeline/comments?limit=200&order=newest&page_id=${encodeURIComponent(activePageId)}`),
-        apiFetch(`${BACKEND_URL}/api/moderation/appeals?page_id=${encodeURIComponent(activePageId)}`),
         apiFetch(`${BACKEND_URL}/api/moderation/pages/summary`),
       ]);
+      if (!isCurrent()) return;
       if (queueRes.status === 401 || pageSummaryRes.status === 401) { onLogout(); return; }
       if (!queueRes.ok || !feedRes.ok || !healthRes.ok) {
+        appliedSync.current = sequence;
         setBackendOnline(false);
         setPageSummaryError('Không tải được tổng quan Page. Hãy kiểm tra backend rồi làm mới.');
         setPageSummaryLoading(false);
@@ -559,12 +571,12 @@ function ModeratorWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUser; 
       const feedData = await feedRes.json();
       const healthData = await healthRes.json();
       const pipelineData = pipelineRes.ok ? await pipelineRes.json() : { items: [], total_count: 0 };
-      const appealData = appealRes.ok ? await appealRes.json() : { items: [] };
       const pageSummaryData = pageSummaryRes.ok ? await pageSummaryRes.json() : { items: [] };
+      if (!isCurrent()) return;
+      appliedSync.current = sequence;
       const fetchedCases: ReviewCase[] = Array.isArray(queueData.items) ? queueData.items : [];
       const fetchedFeed: FeedComment[] = Array.isArray(feedData.items) ? feedData.items : [];
       const fetchedPipelineComments: PipelineComment[] = Array.isArray(pipelineData.items) ? pipelineData.items : [];
-      const fetchedAppeals: ModeratorAppeal[] = Array.isArray(appealData.items) ? appealData.items : [];
       const fetchedPageSummaries: ModeratorPageSummary[] = Array.isArray(pageSummaryData.items) ? pageSummaryData.items : [];
 
       setBackendOnline(true);
@@ -575,7 +587,8 @@ function ModeratorWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUser; 
         device: String(healthData.analyzer_device ?? ''),
       });
       setLiveCases(fetchedCases);
-      setTotalIngested(Number(healthData.total_comments ?? feedData.total_count ?? fetchedFeed.length));
+      setTotalIngested(Number(feedData.total_count ?? pipelineData.total_count ?? fetchedFeed.length));
+      setTotalIngestedPageId(activePageId);
       setPendingAnalysis(Number(healthData.pending_analysis || 0));
       setProcessingAnalysis(Number(healthData.processing_analysis || 0));
       setPendingLlm(Number(healthData.pending_llm || 0));
@@ -584,8 +597,6 @@ function ModeratorWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUser; 
       setPipelineComments(fetchedPipelineComments);
       setPipelineTotal(Number(pipelineData.total_count ?? fetchedPipelineComments.length));
       setPipelinePageId(activePageId);
-      setModeratorAppeals(fetchedAppeals);
-      setAppealsPageId(activePageId);
       if (pageSummaryRes.ok) {
         setPageSummaries(fetchedPageSummaries);
         setPageSummaryError('');
@@ -607,12 +618,14 @@ function ModeratorWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUser; 
         setNotice(`Đã đồng bộ: ${fetchedFeed.length} bình luận đã hiển thị, ${fetchedCases.length} case cần kiểm duyệt.`);
       }
     } catch {
+      if (!isCurrent()) return;
+      appliedSync.current = sequence;
       setBackendOnline(false);
       setAnalyzerHealth(null);
       setPageSummaryError('Không kết nối được backend để tải tổng quan Page.');
       setPageSummaryLoading(false);
     }
-  }, [onLogout, queueOrder, activePageId]);
+  }, [onLogout, queueOrder, activePageId, syncScope]);
 
   const retryFailedLlm = useCallback(async (commentId: string) => {
     if (!backendOnline || retryingLlmCommentId !== null) return;
@@ -641,15 +654,27 @@ function ModeratorWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUser; 
     }
   }, [backendOnline, retryingLlmCommentId, syncWithBackend]);
 
-  async function reviewAppeal(appealId: string, action: 'APPROVE' | 'HIDE', explanation: string) {
-    const response = await apiFetch(`${BACKEND_URL}/api/moderation/appeals/${encodeURIComponent(appealId)}/decision`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action, explanation }),
-    });
-    const payload = await response.json().catch(() => ({}));
-    if (!response.ok) { setNotice(payload.message || 'Chưa lưu được kết quả xem lại kháng nghị.'); return; }
-    setNotice('Đã lưu kết quả xem lại. Quyết định ban đầu vẫn còn trong lịch sử.');
-    await syncWithBackend(false);
+  async function reviewAppeal(appealId: string, action: 'APPROVE' | 'HIDE', explanation: string): Promise<boolean> {
+    try {
+      const response = await apiFetch(`${BACKEND_URL}/api/moderation/appeals/${encodeURIComponent(appealId)}/decision`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action, explanation }),
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        setNotice(payload.message || 'Chưa lưu được kết quả xem lại kháng nghị.');
+        await syncWithBackend(false);
+        return false;
+      }
+      setNotice(action === 'APPROVE'
+        ? 'Đã khôi phục bình luận và cho hiển thị trở lại.'
+        : 'Đã giữ nguyên trạng thái ẩn sau khi xem xét kháng nghị.');
+      await syncWithBackend(false);
+      return true;
+    } catch {
+      setNotice('Không kết nối được backend; kết quả kháng nghị chưa được lưu.');
+      return false;
+    }
   }
 
   useEffect(() => {
@@ -673,20 +698,37 @@ function ModeratorWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUser; 
     ? pipelineComments.filter((item) => item.page_id === activePageId)
     : [];
   const visiblePipelineTotal = pipelinePageId === activePageId ? pipelineTotal : 0;
-  const visibleModeratorAppeals = appealsPageId === activePageId ? moderatorAppeals : [];
+  const visibleTotalIngested = totalIngestedPageId === activePageId ? totalIngested : 0;
 
   const visibleCases = useMemo(() => {
     const term = query.trim().toLowerCase();
-    return cases.filter((item) => {
+    const filtered = cases.filter((item) => {
       const matchesFilter = filter === 'all'
         || (filter === 'needs-review' && item.status === 'needs-review')
+        || (filter === 'appeals' && Boolean(item.appeal_id))
         || (filter === 'high-priority' && item.priority === 'High' && item.status === 'needs-review')
         || (filter === 'decided' && item.status === 'decided');
       const matchesQuery = !term || `${item.id} ${item.author} ${item.source} ${item.body}`.toLowerCase().includes(term);
       return matchesFilter && matchesQuery;
     });
+    if (filter !== 'appeals') return filtered;
+    return [...filtered].sort((left, right) => {
+      const leftPending = left.appeal_status && left.appeal_status !== 'RESOLVED' ? 0 : 1;
+      const rightPending = right.appeal_status && right.appeal_status !== 'RESOLVED' ? 0 : 1;
+      return leftPending - rightPending;
+    });
   }, [cases, filter, query]);
   const selectedCase = visibleCases.find((item) => item.id === selectedId) ?? visibleCases[0];
+  const currentDraft = decisionDraft?.caseId === selectedCase?.id ? decisionDraft : null;
+  const decisionAction = currentDraft?.action ?? null;
+  const decisionExplanation = currentDraft?.explanation ?? '';
+  function setDecisionAction(action: Decision) {
+    if (selectedCase) setDecisionDraft({ caseId: selectedCase.id, action, explanation: '' });
+  }
+  function setDecisionExplanation(explanation: string) {
+    if (selectedCase) setDecisionDraft({ caseId: selectedCase.id, action: decisionAction, explanation });
+  }
+  const viewMotion = useWorkspaceTransition(`${workspaceMode}/${page}/${activePageId}`);
   const selectedAuthorHiddenCount = selectedCase?.author_hidden_count ?? 0;
   useEffect(() => {
     setBanReason('');
@@ -770,8 +812,7 @@ function ModeratorWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUser; 
         if (res.ok) {
           await syncWithBackend(false);
           setNotice(`${selectedCase.id}: ${decisionLabel(action)} đã được lưu trong SafeSpace.`);
-          setDecisionAction(null);
-          setDecisionExplanation('');
+          setDecisionDraft((draft) => draft === currentDraft ? null : draft);
           return;
         }
         if (res.status === 409) {
@@ -792,8 +833,7 @@ function ModeratorWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUser; 
       ? { ...item, status: 'decided', decision: action, reason: explanation, decision_explanation: explanation }
       : item));
     setNotice(`${selectedCase.id}: ${decisionLabel(action)} chỉ được lưu trong phiên minh họa.`);
-    setDecisionAction(null);
-    setDecisionExplanation('');
+    setDecisionDraft(null);
   }
 
   async function clearOldCommentData() {
@@ -924,6 +964,7 @@ function ModeratorWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUser; 
 
   const safeVideoId = /^[a-zA-Z0-9_-]{11}$/.test(videoId) ? videoId : '';
   const openCases = cases.filter((item) => item.status === 'needs-review').length;
+  const openAppealsCount = cases.filter((item) => Boolean(item.appeal_id && item.appeal_status !== 'RESOLVED')).length;
   const highPriority = cases.filter((item) => item.status === 'needs-review' && item.priority === 'High').length;
   const totalPendingCommentsAcrossPages = pageSummaries.reduce((total, summary) => total + summary.pending_comments, 0);
 
@@ -956,7 +997,7 @@ function ModeratorWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUser; 
         <nav className="primary-nav" aria-label={workspaceMode === 'system' ? 'Điều hướng điều khiển hệ thống' : 'Điều hướng kiểm duyệt'}>
           {workspaceMode === 'moderation' ? <>
             <button className={`nav-item ${page === 'queue' ? 'active' : ''}`} onClick={() => setPage('queue')} aria-current={page === 'queue' ? 'page' : undefined}>
-              <LayoutDashboard size={18} /><span>Kiểm duyệt bình luận</span><span className="nav-count">{openCases}</span>
+              <LayoutDashboard size={18} /><span>Kiểm duyệt bình luận</span><span className="nav-count">{openCases + openAppealsCount}</span>
             </button>
             <button className={`nav-item ${page === 'posts' ? 'active' : ''}`} onClick={() => setPage('posts')} aria-current={page === 'posts' ? 'page' : undefined}>
               <FileText size={18} /><span>Bài viết Website</span><span className="nav-count">{moderatorWebPages.length}</span>
@@ -995,7 +1036,7 @@ function ModeratorWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUser; 
           <div className="topbar-actions">
             <span className="env-pill">
               <span className="status-dot" />
-              {backendOnline ? `Backend đang chạy · ${totalIngested} bình luận` : 'Môi trường mẫu'}
+              {backendOnline ? `Backend đang chạy · ${visibleTotalIngested} bình luận` : 'Môi trường mẫu'}
             </span>
             {workspaceMode === 'system' && moderatorPages.length > 0 && <label className="page-scope-label"><span>Page đang theo dõi</span><select className="page-scope-select" aria-label="Chọn Page đang theo dõi pipeline" value={activePageId} onChange={(event) => setActivePageId(event.target.value)}>{moderatorPages.map((membership) => <option key={membership.page_id} value={membership.page_id}>{membership.page_name} · {platformLabel(membership.platform)}</option>)}</select></label>}
             {(user.roles?.length ?? 0) > 1 && <button type="button" className="workspace-switch-button" onClick={onSwitchRole}>Đổi vai trò</button>}
@@ -1014,7 +1055,7 @@ function ModeratorWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUser; 
           </div>
         </header>
 
-        <div className="page-content">
+        <div ref={viewMotion} className="page-content">
           {SYSTEM_CONTROL_ENABLED && <div className="mobile-mode-switcher" role="group" aria-label="Chọn khu vực làm việc">
             <button type="button" aria-pressed={workspaceMode === 'moderation'} className={workspaceMode === 'moderation' ? 'selected' : ''} onClick={() => switchWorkspaceMode('moderation')}><LayoutDashboard size={16} /> Kiểm duyệt</button>
             <button type="button" aria-pressed={workspaceMode === 'system'} className={workspaceMode === 'system' ? 'selected' : ''} onClick={() => switchWorkspaceMode('system')}><Settings2 size={16} /> Điều khiển hệ thống</button>
@@ -1043,7 +1084,7 @@ function ModeratorWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUser; 
             <div className="moderator-page-overview-heading">
               <div>
                 <h2 id="moderator-page-overview-title">Tổng quan các Page được giao</h2>
-                <p>Số case đang chờ moderator quyết định và người được giao làm moderator chính.</p>
+                <p>Số case đang chờ moderator quyết định và các moderator phụ trách Page.</p>
               </div>
               <span className="moderator-page-overview-total" role="status" aria-live="polite" aria-atomic="true">
                 {pageSummaryLoading ? 'Đang cập nhật' : pageSummaryError ? 'Số liệu chưa cập nhật' : `${totalPendingCommentsAcrossPages} bình luận chờ · ${pageSummaries.length} Page`}
@@ -1055,11 +1096,11 @@ function ModeratorWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUser; 
                 : pageSummaries.length === 0 ? <div className="moderator-page-overview-empty">Chưa được phân công vào Page nào.</div>
                   : <div className="moderator-page-overview-scroll" role="region" aria-label="Bảng tổng quan Page; có thể cuộn ngang trên màn hình nhỏ" tabIndex={0}>
                     <table className="moderator-page-overview-table">
-                      <thead><tr><th scope="col">Page</th><th scope="col">Còn chờ xem xét</th><th scope="col">Moderator chính</th></tr></thead>
+                      <thead><tr><th scope="col">Page</th><th scope="col">Còn chờ xem xét</th><th scope="col">Moderator phụ trách</th></tr></thead>
                       <tbody>{pageSummaries.map((summary) => <tr key={summary.page_id} className={summary.page_id === activePageId ? 'current-page' : ''}>
                         <td><div className="moderator-overview-page-cell"><button type="button" onClick={() => setActivePageId(summary.page_id)} aria-current={summary.page_id === activePageId ? 'page' : undefined}>{summary.page_name}</button><span>{platformLabel(summary.platform)}</span>{summary.page_id === activePageId && <small className="moderator-overview-current">Đang xem</small>}</div></td>
                         <td><span className={`moderator-open-count ${summary.pending_comments > 0 ? 'has-open' : 'is-clear'}`}>{summary.pending_comments}</span><small>bình luận cần duyệt</small></td>
-                        <td>{summary.primary_moderator ? <div className="moderator-primary-cell"><strong>{summary.primary_moderator.display_name}</strong></div> : <span className="moderator-primary-missing">Chưa chỉ định</span>}</td>
+                        <td>{summary.moderators?.length ? <div className="moderator-assigned-cell">{summary.moderators.map((member) => <span className="moderator-assigned-chip" key={member.user_id}>{member.display_name}</span>)}</div> : <span className="moderator-primary-missing">Chưa phân công</span>}</td>
                       </tr>)}</tbody>
                     </table>
                   </div>}
@@ -1076,7 +1117,7 @@ function ModeratorWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUser; 
             <div>
               <strong>
                 {backendOnline
-                  ? `Đã nhận ${totalIngested} bình luận · ${pendingAnalysis} chờ phân tích · ${liveCases.length} bình luận cần duyệt`
+                  ? `Đã nhận ${visibleTotalIngested} bình luận · ${pendingAnalysis} chờ phân tích · ${openCases + openAppealsCount} bình luận cần duyệt`
                   : 'Chế độ minh họa · dữ liệu mẫu'}
               </strong>
               <span>
@@ -1095,7 +1136,7 @@ function ModeratorWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUser; 
             </div>
             <section className="metric-grid system-metric-grid" aria-label="Trạng thái hệ thống">
               <Metric icon={<Inbox size={17} />} label="Backend" value={backendOnline ? 'ON' : 'OFF'} detail={backendOnline ? 'API đang kết nối' : 'Khởi động backend để tiếp tục'} tone="green" />
-              <Metric icon={<MessageCircle size={17} />} label="Bình luận đã nhận" value={String(totalIngested)} detail="Tổng bình luận trong backend" tone="blue" />
+              <Metric icon={<MessageCircle size={17} />} label="Bình luận đã nhận" value={String(visibleTotalIngested)} detail={activeModeratorPage ? `Bình luận trên ${activeModeratorPage.page_name}` : 'Bình luận trên Page đang chọn'} tone="blue" />
               <Metric icon={<Clock3 size={17} />} label="Đang chờ / xử lý" value={`${pendingAnalysis} / ${processingAnalysis}`} detail="Hàng đợi model hiện tại" tone="amber" />
               <Metric icon={<BrainCircuit size={17} />} label="LLM kiểm duyệt" value={llmConfigured ? 'ON' : 'OFF'} detail={`Chỉ case bị gắn cờ · ${pendingLlm} chờ · ${processingLlm} đang chạy`} tone="violet" />
             </section>
@@ -1132,13 +1173,11 @@ function ModeratorWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUser; 
               </div>
 
               <section className="metric-grid" aria-label="Tóm tắt hàng đợi kiểm duyệt">
-                <Metric icon={<Inbox size={17} />} label="Cần xem xét" value={String(openCases).padStart(2, '0')} detail={`${liveCases.filter((c) => c.status === 'needs-review').length} từ backend`} tone="blue" />
+                <Metric icon={<Inbox size={17} />} label="Cần xem xét" value={String(openCases).padStart(2, '0')} detail={`${liveCases.filter((c) => c.status === 'needs-review').length} từ backend${openAppealsCount > 0 ? ` · ${openAppealsCount} kháng nghị` : ''}`} tone="blue" />
                 <Metric icon={<Flag size={17} />} label="Ưu tiên cao" value={String(highPriority).padStart(2, '0')} detail="Severe / Threat / Hate" tone="amber" />
-                <Metric icon={<UserRound size={17} />} label="Bình luận đã nhận" value={String(totalIngested).padStart(2, '0')} detail="Tổng bình luận từ các nguồn" tone="violet" />
+                <Metric icon={<UserRound size={17} />} label="Bình luận đã nhận" value={String(visibleTotalIngested).padStart(2, '0')} detail={activeModeratorPage ? `Trên ${activeModeratorPage.page_name}` : 'Bình luận của Page đang chọn'} tone="violet" />
                 <Metric icon={<Clock3 size={17} />} label="Backend API" value={backendOnline ? 'Bật' : 'Tắt'} detail={`${pendingAnalysis} chờ · ${processingAnalysis} đang xử lý`} tone="green" />
               </section>
-
-              {visibleModeratorAppeals.length > 0 && <section className="moderator-appeals panel" aria-label="Kháng nghị được phân công"><div className="panel-heading"><div><div className="panel-title-row"><h2>Kháng nghị cần xem lại</h2><span className="count-bubble">{visibleModeratorAppeals.length}</span></div><p>Được giao riêng cho bạn; bạn không phải moderator quyết định ban đầu.</p></div><ShieldCheck size={18} /></div><div className="moderator-appeal-list">{visibleModeratorAppeals.map((appeal) => <ModeratorAppealCard key={appeal.appeal_id} appeal={appeal} onDecide={(action, explanation) => reviewAppeal(appeal.appeal_id, action, explanation)} />)}</div></section>}
 
               <div className="workbench">
                 <section className="queue-panel panel" aria-label="Danh sách bình luận cần kiểm duyệt">
@@ -1156,20 +1195,32 @@ function ModeratorWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUser; 
                       </select>
                     </label>
                     <div className="filter-tabs" role="group" aria-label="Lọc bình luận">
-                      {filters.map((item) => <button key={item.id} aria-pressed={filter === item.id} className={filter === item.id ? 'selected' : ''} onClick={() => setFilter(item.id)}>{item.label}{item.id === 'needs-review' && <span>{openCases}</span>}</button>)}
+                      {filters.map((item) => <button key={item.id} aria-pressed={filter === item.id} className={filter === item.id ? 'selected' : ''} onClick={() => setFilter(item.id)}>
+                        {item.label}
+                        {item.id === 'needs-review' && <span>{openCases}</span>}
+                        {item.id === 'appeals' && <span className={openAppealsCount > 0 ? 'appeal-count' : undefined}>{openAppealsCount}</span>}
+                      </button>)}
                     </div>
                   </div>
-                  <div className="case-list" aria-label="Danh sách bình luận">
+                  <div ref={queueMotion} className="case-list" aria-label="Danh sách bình luận">
                     {!activePageId ? <div className="empty-state"><Users size={20} /><strong>Chưa được phân công vào Page</strong><span>Hãy nhờ Community Admin cấp quyền Moderator cho ít nhất một Page.</span></div> : visibleCases.length ? visibleCases.map((item) => (
-                      <button key={item.id} aria-pressed={selectedCase?.id === item.id} className={`case-row ${selectedCase?.id === item.id ? 'selected' : ''}`} onClick={() => { setSelectedId(item.id); setDecisionAction(null); setDecisionExplanation(''); setNotice(''); }}>
+                      <button key={item.id} aria-pressed={selectedCase?.id === item.id} className={`case-row ${selectedCase?.id === item.id ? 'selected' : ''}`} onClick={() => { setSelectedId(item.id); setDecisionDraft(null); setNotice(''); }}>
                         <div className={`case-avatar avatar-${item.initials.charCodeAt(0) % 4}`}>{item.initials}</div>
                         <div className="case-main">
                           <div className="case-meta"><strong>{item.author}</strong><span>{item.time}</span></div>
                           <div className="case-source"><MessageCircle size={12} /> {item.source}</div>
                           {item.post_id && <div className="case-post-ref"><FileText size={11} aria-hidden="true" /> {postDisplayTitle({ title: item.post_title, body: item.post_body })}</div>}
-                          <p>{item.body}</p>
+                          <p>{commentPreview(item.body)}</p>
                           <div className="case-tags">
                             <span className={item.priority === 'High' && item.status !== 'decided' ? 'priority-tag high' : 'priority-tag'}>{item.priority === 'High' && item.status !== 'decided' ? <CircleAlert size={11} /> : <Clock3 size={11} />}{item.status === 'decided' ? decisionLabel(item.decision) : item.priority === 'High' ? 'Ưu tiên cao' : 'Cần xem xét'}</span>
+                            {item.appeal_id && (
+                              <span className={`priority-tag ${item.appeal_status === 'RESOLVED' ? 'appeal-resolved' : 'appeal'}`}>
+                                <Scale size={11} aria-hidden="true" />
+                                {item.appeal_status === 'RESOLVED'
+                                  ? (item.appeal_outcome === 'CancelledByBan' ? 'Kháng nghị đã đóng do chặn' : item.appeal_outcome === 'Approved' ? 'Đã khôi phục' : 'Kháng nghị · Giữ ẩn')
+                                  : 'Kháng nghị chờ duyệt'}
+                              </span>
+                            )}
                             <span className="case-id">{item.id}</span>
                           </div>
                         </div>
@@ -1180,7 +1231,7 @@ function ModeratorWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUser; 
                 </section>
 
                 {selectedCase ? <section className="detail-panel panel" aria-label={`Chi tiết bình luận ${selectedCase.id}`}>
-                  <div className="detail-topline"><span className="case-id-large">{selectedCase.id}</span><div className="detail-tools"><span className="review-state"><span />{selectedCase.status === 'decided' ? 'Đã ghi quyết định' : 'Đang chờ duyệt'}</span></div></div>
+                  <div key={selectedCase.id} className="detail-topline workspace-reveal"><span className="case-id-large">{selectedCase.id}</span><div className="detail-tools"><span className="review-state"><span />{selectedCase.status === 'decided' ? 'Đã ghi quyết định' : 'Đang chờ duyệt'}</span></div></div>
                   <div className="detail-author">
                     <div className={`author-avatar avatar-${selectedCase.initials.charCodeAt(0) % 4}`}>{selectedCase.initials}</div>
                     <div className="detail-author-copy">
@@ -1235,7 +1286,7 @@ function ModeratorWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUser; 
                     </section>
                   )}
 
-                  <section className="content-section"><div className="section-heading"><div><h3>Nội dung bình luận</h3><span>Ngôn ngữ gốc: tiếng Anh</span></div></div><blockquote>{selectedCase.body}</blockquote></section>
+                  <section className="content-section"><div className="section-heading"><div><h3>Nội dung bình luận</h3></div></div><blockquote>{selectedCase.body}</blockquote></section>
 
                   <section className="signals-section"><div className="section-heading"><div><h3>Điểm 6 nhãn độc hại</h3><span>{selectedCase.score_source ? `Kết quả model (${selectedCase.score_source})` : 'Điểm minh họa · chưa phải kết quả model'}</span></div><span className="synthetic-tag"><Sparkles size={11} />{selectedCase.source === 'SafeSpace Dashboard' ? 'DASHBOARD' : selectedCase.score_source ? 'LIVE' : 'MẪU'}</span></div>
                     <div className="signal-list">{Object.entries(selectedCase.signals).map(([label, value]) => <div className="signal-row" key={label}><span>{label}</span><div className="signal-track"><i className={value >= 0.50 ? 'signal-high' : value >= 0.20 ? 'signal-mid' : ''} style={{ width: `${Math.max(2, value * 100)}%` }} /></div><strong>{value.toFixed(2)}</strong></div>)}</div>
@@ -1265,13 +1316,23 @@ function ModeratorWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUser; 
                     </div>
                   </section>}
 
+                  {selectedCase.appeal_id && (
+                    <CaseAppealPanel
+                      key={selectedCase.appeal_id}
+                      item={selectedCase}
+                      currentUserId={user.user_id}
+                      backendOnline={backendOnline}
+                      onDecide={(action, explanation) => reviewAppeal(selectedCase.appeal_id!, action, explanation)}
+                    />
+                  )}
+
                   <div className="decision-box"><div className="decision-header"><div><h3>Quyết định của Moderator</h3><span>Chọn kết quả và ghi rõ lý do.</span></div><BadgeCheck size={19} /></div>
-                    {selectedCase.status === 'decided' ? <div className="decision-done"><CheckCheck size={17} /><div><strong>{decisionLabel(selectedCase.decision)}</strong>{selectedCase.decision_explanation && <p>{selectedCase.decision_explanation}</p>}</div>{!selectedCase.comment_id && <button onClick={() => { setLocalCases((previous) => previous.map((item) => item.id === selectedCase.id ? { ...item, status: 'needs-review', decision: undefined, decision_explanation: undefined } : item)); setDecisionAction(null); setDecisionExplanation(''); setNotice('Đã đưa case mẫu lại vào hàng chờ.'); }}>Mở lại case mẫu</button>}</div> : <>
+                    {selectedCase.status === 'decided' ? <div className="decision-done"><CheckCheck size={17} /><div><strong>{decisionLabel(selectedCase.decision)}</strong>{selectedCase.decision_explanation && <p>{selectedCase.decision_explanation}</p>}</div>{!selectedCase.comment_id && <button onClick={() => { setLocalCases((previous) => previous.map((item) => item.id === selectedCase.id ? { ...item, status: 'needs-review', decision: undefined, decision_explanation: undefined } : item)); setDecisionDraft(null); setNotice('Đã đưa case mẫu lại vào hàng chờ.'); }}>Mở lại case mẫu</button>}</div> : <>
                       <p className="reason-label decision-outcome-label">Chọn quyết định <span>Bắt buộc</span></p>
                       <div className="decision-actions" role="group" aria-label="Chọn quyết định của moderator">
-                        <button type="button" aria-pressed={decisionAction === 'Approved'} className={`button-outline ${decisionAction === 'Approved' ? 'selected' : ''}`} onClick={() => { setDecisionAction('Approved'); setDecisionExplanation(''); }}><ThumbsUp size={14} /> Duyệt</button>
-                        <button type="button" aria-pressed={decisionAction === 'Hidden'} className={`button-danger ${decisionAction === 'Hidden' ? 'selected' : ''}`} onClick={() => { setDecisionAction('Hidden'); setDecisionExplanation(''); }}><EyeOff size={14} /> Ẩn</button>
-                        <button type="button" aria-pressed={decisionAction === 'Needs further review'} className={`button-secondary ${decisionAction === 'Needs further review' ? 'selected' : ''}`} onClick={() => { setDecisionAction('Needs further review'); setDecisionExplanation(''); }}><Flag size={14} /> Chuyển xem xét</button>
+                        <button type="button" aria-pressed={decisionAction === 'Approved'} className={`button-outline ${decisionAction === 'Approved' ? 'selected' : ''}`} onClick={() => { setDecisionAction('Approved'); }}><ThumbsUp size={14} /> Duyệt</button>
+                        <button type="button" aria-pressed={decisionAction === 'Hidden'} className={`button-danger ${decisionAction === 'Hidden' ? 'selected' : ''}`} onClick={() => { setDecisionAction('Hidden'); }}><EyeOff size={14} /> Ẩn</button>
+                        <button type="button" aria-pressed={decisionAction === 'Needs further review'} className={`button-secondary ${decisionAction === 'Needs further review' ? 'selected' : ''}`} onClick={() => { setDecisionAction('Needs further review'); }}><Flag size={14} /> Chuyển xem xét</button>
                       </div>
                       {decisionAction && <section className="decision-suggestions" aria-label="Gợi ý giải thích">
                         <div><strong>Gợi ý giải thích</strong><small>Tham khảo nhãn model (${labelsToText(selectedModelLabels)}) và LLM (${labelsToText(selectedLlmLabels)}). Chọn mẫu phù hợp rồi chỉnh sửa nếu cần.</small></div>
@@ -1354,11 +1415,119 @@ function ModeratorWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUser; 
   );
 }
 
-function ModeratorAppealCard({ appeal, onDecide }: { appeal: ModeratorAppeal; onDecide: (action: 'APPROVE' | 'HIDE', explanation: string) => Promise<void> }) {
+function commentPreview(body: string) {
+  const characters = Array.from(body.replace(/\s+/g, ' ').trim());
+  const limit = 160;
+  return characters.length > limit ? `${characters.slice(0, limit).join('').trimEnd()}…` : characters.join('');
+}
+
+function CaseAppealPanel({ item, currentUserId, backendOnline, onDecide }: {
+  item: ReviewCase;
+  currentUserId: string;
+  backendOnline: boolean;
+  onDecide: (action: 'APPROVE' | 'HIDE', explanation: string) => Promise<boolean>;
+}) {
   const [explanation, setExplanation] = useState('');
   const [actionPending, setActionPending] = useState<'APPROVE' | 'HIDE' | null>(null);
-  async function submit(action: 'APPROVE' | 'HIDE') { setActionPending(action); await onDecide(action, explanation.trim()); setActionPending(null); }
-  return <article className="moderator-appeal-card"><div className="moderator-appeal-meta"><strong>{appeal.comment_author}</strong><span>{appeal.original_decision} · {new Date(appeal.created_at).toLocaleString('vi-VN')}</span></div><blockquote>{appeal.body}</blockquote><div className="moderator-appeal-reason"><strong>Ý kiến của Author</strong><p>{appeal.appeal_reason}</p></div>{appeal.original_explanation && <div className="moderator-appeal-reason original"><strong>Lý do quyết định ban đầu</strong><p>{appeal.original_explanation}</p></div>}<label htmlFor={`appeal-review-${appeal.appeal_id}`}>Lý do kết quả xem lại</label><textarea id={`appeal-review-${appeal.appeal_id}`} value={explanation} onChange={(event) => setExplanation(event.target.value)} maxLength={2000} rows={2} placeholder="Nêu căn cứ bạn dùng để giữ hoặc đổi quyết định…" /><div className="moderator-appeal-actions"><button type="button" disabled={!explanation.trim() || actionPending !== null} onClick={() => void submit('APPROVE')}>Đồng ý hiển thị</button><button type="button" className="hide" disabled={!explanation.trim() || actionPending !== null} onClick={() => void submit('HIDE')}>Giữ ẩn</button></div></article>;
+  const resolved = item.appeal_status === 'RESOLVED';
+  const cancelledByBan = item.appeal_outcome === 'CancelledByBan';
+  const isOwnComment = Boolean(item.author_user_id && item.author_user_id === currentUserId);
+
+  async function submit(action: 'APPROVE' | 'HIDE') {
+    const clean = explanation.trim();
+    if (!clean || actionPending !== null) return;
+    setActionPending(action);
+    const ok = await onDecide(action, clean);
+    if (ok) setExplanation('');
+    setActionPending(null);
+  }
+
+  return (
+    <section className="case-appeal-panel" aria-label="Kháng nghị từ Author">
+      <div className="case-appeal-header">
+        <div>
+          <span className="case-appeal-eyebrow"><Scale size={13} aria-hidden="true" /> KHÁNG NGHỊ TỪ AUTHOR</span>
+          <h3>{resolved ? 'Đã xử lý kháng nghị' : 'Xem xét khôi phục bình luận'}</h3>
+        </div>
+        <span className={`case-appeal-badge ${resolved ? (item.appeal_outcome === 'Approved' ? 'is-approved' : 'is-hidden') : 'is-pending'}`}>
+          {resolved
+            ? (cancelledByBan ? 'Đã đóng do chặn' : item.appeal_outcome === 'Approved' ? 'Đã khôi phục' : 'Giữ ẩn')
+            : 'Chờ Moderator quyết định'}
+        </span>
+      </div>
+
+      {item.appeal_created_at && (
+        <p className="case-appeal-time">Gửi lúc {new Date(item.appeal_created_at).toLocaleString('vi-VN')}</p>
+      )}
+
+      {item.appeal_reason && (
+        <div className="moderator-appeal-reason">
+          <strong>Lý do kháng nghị của {item.author}</strong>
+          <p>{item.appeal_reason}</p>
+        </div>
+      )}
+
+      {(item.appeal_original_decision || item.appeal_original_explanation) && (
+        <div className="moderator-appeal-reason original">
+          <strong>Quyết định ban đầu ({decisionLabel(item.appeal_original_decision ?? item.decision)})</strong>
+          {item.appeal_original_explanation && <p>{item.appeal_original_explanation}</p>}
+        </div>
+      )}
+
+      {resolved ? (
+        <div className="case-appeal-outcome">
+          <strong>
+            {cancelledByBan ? 'Kháng nghị đã đóng do Author bị chặn khỏi Page'
+              : item.appeal_outcome === 'Approved'
+                ? 'Kết quả: Đã khôi phục và hiển thị bình luận trở lại'
+                : 'Kết quả: Giữ nguyên trạng thái ẩn'}
+            {!cancelledByBan && item.appeal_reviewer_name ? ` · ${item.appeal_reviewer_name}` : ''}
+          </strong>
+          {item.appeal_explanation && <p>{item.appeal_explanation}</p>}
+          <small>Mỗi bình luận chỉ được kháng nghị một lần.</small>
+        </div>
+      ) : item.appeal_status === 'PENDING_ASSIGNMENT' ? (
+        <p className="case-appeal-self-note">Đang chờ Admin phân công Moderator xem lại.</p>
+      ) : item.appeal_assigned_to !== currentUserId ? (
+        <p className="case-appeal-self-note">Người xử lý: {item.appeal_reviewer_name || 'Moderator được phân công'}.</p>
+      ) : isOwnComment ? (
+        <p className="case-appeal-self-note">Bạn là tác giả bình luận này nên không thể tự xử lý kháng nghị.</p>
+      ) : (
+        <div className="case-appeal-form">
+          <label htmlFor={`case-appeal-reason-${item.appeal_id}`}>
+            Lý do quyết định kháng nghị <span>Bắt buộc · {explanation.trim().length}/2.000</span>
+          </label>
+          <textarea
+            id={`case-appeal-reason-${item.appeal_id}`}
+            value={explanation}
+            onChange={(event) => setExplanation(event.target.value.slice(0, 2000))}
+            maxLength={2000}
+            rows={2}
+            placeholder="Nêu căn cứ bạn chọn khôi phục bình luận hoặc giữ nguyên trạng thái ẩn…"
+          />
+          <div className="moderator-appeal-actions">
+            <button
+              type="button"
+              disabled={!backendOnline || !explanation.trim() || actionPending !== null}
+              onClick={() => void submit('APPROVE')}
+            >
+              <ThumbsUp size={13} aria-hidden="true" />
+              {actionPending === 'APPROVE' ? 'Đang khôi phục…' : 'Khôi phục bình luận'}
+            </button>
+            <button
+              type="button"
+              className="hide"
+              disabled={!backendOnline || !explanation.trim() || actionPending !== null}
+              onClick={() => void submit('HIDE')}
+            >
+              <EyeOff size={13} aria-hidden="true" />
+              {actionPending === 'HIDE' ? 'Đang lưu…' : 'Giữ nguyên trạng thái ẩn'}
+            </button>
+          </div>
+        </div>
+      )}
+    </section>
+  );
 }
 
 function ModelTestPage({ backendOnline }: { backendOnline: boolean }) {
