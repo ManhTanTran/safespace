@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   ArrowDownUp,
   ArrowUpRight,
@@ -41,6 +41,7 @@ import {
 import type { ReactNode } from 'react';
 import { apiFetch, AuthScreen, AuthShell, AuthorWorkspace, BACKEND_URL, ForcedPasswordChange, THEME_STORAGE_KEY, userInitials, type AuthUser } from './AuthWorkspace';
 import { AdminWorkspace } from './AdminWorkspace';
+import { useWorkspaceTransition } from './useWorkspaceTransition';
 import { PipelineDemoPage } from './PipelineDemo';
 import { llmErrorMessage, type PipelineComment } from './PipelineLive';
 import { LlmExplanation, type LlmEvidenceItem, type LlmPolicyReference } from './LlmExplanation';
@@ -130,6 +131,7 @@ type ReviewCase = {
   appeal_updated_at?: string | null;
   appeal_original_decision?: string | null;
   appeal_original_explanation?: string | null;
+  appeal_assigned_to?: string | null;
   appeal_reviewer_name?: string | null;
 };
 
@@ -458,6 +460,7 @@ function ModeratorWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUser; 
     () => user.memberships?.filter((membership) => membership.role === 'moderator' && membership.status === 'active') ?? [],
     [user.memberships],
   );
+  const queueMotion = useWorkspaceTransition(filter);
   const [activePageId, setActivePageId] = useState(() => user.memberships?.find((membership) => membership.role === 'moderator' && membership.status === 'active')?.page_id ?? '');
   const [pipelineComments, setPipelineComments] = useState<PipelineComment[]>([]);
   const [pipelineTotal, setPipelineTotal] = useState(0);
@@ -523,7 +526,19 @@ function ModeratorWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUser; 
       : 'SafeSpace · Moderation workspace';
   }, [workspaceMode]);
 
+  const syncScope = useMemo(() => ({ activePageId, queueOrder }), [activePageId, queueOrder]);
+  const currentSyncScope = useRef<typeof syncScope | null>(null);
+  const syncSequence = useRef(0);
+  const appliedSync = useRef(0);
+  useLayoutEffect(() => {
+    currentSyncScope.current = syncScope;
+    return () => { currentSyncScope.current = null; };
+  }, [syncScope]);
+
   const syncWithBackend = useCallback(async (showFeedback = false) => {
+    if (currentSyncScope.current !== syncScope) return;
+    const sequence = ++syncSequence.current;
+    const isCurrent = () => currentSyncScope.current === syncScope && sequence >= appliedSync.current;
     if (!activePageId) {
       setBackendOnline(false);
       setLiveCases([]);
@@ -544,8 +559,10 @@ function ModeratorWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUser; 
         apiFetch(`${BACKEND_URL}/api/pipeline/comments?limit=200&order=newest&page_id=${encodeURIComponent(activePageId)}`),
         apiFetch(`${BACKEND_URL}/api/moderation/pages/summary`),
       ]);
+      if (!isCurrent()) return;
       if (queueRes.status === 401 || pageSummaryRes.status === 401) { onLogout(); return; }
       if (!queueRes.ok || !feedRes.ok || !healthRes.ok) {
+        appliedSync.current = sequence;
         setBackendOnline(false);
         setPageSummaryError('Không tải được tổng quan Page. Hãy kiểm tra backend rồi làm mới.');
         setPageSummaryLoading(false);
@@ -556,6 +573,8 @@ function ModeratorWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUser; 
       const healthData = await healthRes.json();
       const pipelineData = pipelineRes.ok ? await pipelineRes.json() : { items: [], total_count: 0 };
       const pageSummaryData = pageSummaryRes.ok ? await pageSummaryRes.json() : { items: [] };
+      if (!isCurrent()) return;
+      appliedSync.current = sequence;
       const fetchedCases: ReviewCase[] = Array.isArray(queueData.items) ? queueData.items : [];
       const fetchedFeed: FeedComment[] = Array.isArray(feedData.items) ? feedData.items : [];
       const fetchedPipelineComments: PipelineComment[] = Array.isArray(pipelineData.items) ? pipelineData.items : [];
@@ -600,12 +619,14 @@ function ModeratorWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUser; 
         setNotice(`Đã đồng bộ: ${fetchedFeed.length} bình luận đã hiển thị, ${fetchedCases.length} case cần kiểm duyệt.`);
       }
     } catch {
+      if (!isCurrent()) return;
+      appliedSync.current = sequence;
       setBackendOnline(false);
       setAnalyzerHealth(null);
       setPageSummaryError('Không kết nối được backend để tải tổng quan Page.');
       setPageSummaryLoading(false);
     }
-  }, [onLogout, queueOrder, activePageId]);
+  }, [onLogout, queueOrder, activePageId, syncScope]);
 
   const retryFailedLlm = useCallback(async (commentId: string) => {
     if (!backendOnline || retryingLlmCommentId !== null) return;
@@ -699,6 +720,7 @@ function ModeratorWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUser; 
     });
   }, [cases, filter, query]);
   const selectedCase = visibleCases.find((item) => item.id === selectedId) ?? visibleCases[0];
+  const viewMotion = useWorkspaceTransition(`${workspaceMode}/${page}/${activePageId}`);
   const selectedAuthorHiddenCount = selectedCase?.author_hidden_count ?? 0;
   useEffect(() => {
     setBanReason('');
@@ -1027,7 +1049,7 @@ function ModeratorWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUser; 
           </div>
         </header>
 
-        <div className="page-content">
+        <div ref={viewMotion} className="page-content">
           {SYSTEM_CONTROL_ENABLED && <div className="mobile-mode-switcher" role="group" aria-label="Chọn khu vực làm việc">
             <button type="button" aria-pressed={workspaceMode === 'moderation'} className={workspaceMode === 'moderation' ? 'selected' : ''} onClick={() => switchWorkspaceMode('moderation')}><LayoutDashboard size={16} /> Kiểm duyệt</button>
             <button type="button" aria-pressed={workspaceMode === 'system'} className={workspaceMode === 'system' ? 'selected' : ''} onClick={() => switchWorkspaceMode('system')}><Settings2 size={16} /> Điều khiển hệ thống</button>
@@ -1174,7 +1196,7 @@ function ModeratorWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUser; 
                       </button>)}
                     </div>
                   </div>
-                  <div className="case-list" aria-label="Danh sách bình luận">
+                  <div ref={queueMotion} className="case-list" aria-label="Danh sách bình luận">
                     {!activePageId ? <div className="empty-state"><Users size={20} /><strong>Chưa được phân công vào Page</strong><span>Hãy nhờ Community Admin cấp quyền Moderator cho ít nhất một Page.</span></div> : visibleCases.length ? visibleCases.map((item) => (
                       <button key={item.id} aria-pressed={selectedCase?.id === item.id} className={`case-row ${selectedCase?.id === item.id ? 'selected' : ''}`} onClick={() => { setSelectedId(item.id); setDecisionAction(null); setDecisionExplanation(''); setNotice(''); }}>
                         <div className={`case-avatar avatar-${item.initials.charCodeAt(0) % 4}`}>{item.initials}</div>
@@ -1182,7 +1204,7 @@ function ModeratorWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUser; 
                           <div className="case-meta"><strong>{item.author}</strong><span>{item.time}</span></div>
                           <div className="case-source"><MessageCircle size={12} /> {item.source}</div>
                           {item.post_id && <div className="case-post-ref"><FileText size={11} aria-hidden="true" /> {postDisplayTitle({ title: item.post_title, body: item.post_body })}</div>}
-                          <p>{item.body}</p>
+                          <p>{commentPreview(item.body)}</p>
                           <div className="case-tags">
                             <span className={item.priority === 'High' && item.status !== 'decided' ? 'priority-tag high' : 'priority-tag'}>{item.priority === 'High' && item.status !== 'decided' ? <CircleAlert size={11} /> : <Clock3 size={11} />}{item.status === 'decided' ? decisionLabel(item.decision) : item.priority === 'High' ? 'Ưu tiên cao' : 'Cần xem xét'}</span>
                             {item.appeal_id && (
@@ -1203,7 +1225,7 @@ function ModeratorWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUser; 
                 </section>
 
                 {selectedCase ? <section className="detail-panel panel" aria-label={`Chi tiết bình luận ${selectedCase.id}`}>
-                  <div className="detail-topline"><span className="case-id-large">{selectedCase.id}</span><div className="detail-tools"><span className="review-state"><span />{selectedCase.status === 'decided' ? 'Đã ghi quyết định' : 'Đang chờ duyệt'}</span></div></div>
+                  <div key={selectedCase.id} className="detail-topline workspace-reveal"><span className="case-id-large">{selectedCase.id}</span><div className="detail-tools"><span className="review-state"><span />{selectedCase.status === 'decided' ? 'Đã ghi quyết định' : 'Đang chờ duyệt'}</span></div></div>
                   <div className="detail-author">
                     <div className={`author-avatar avatar-${selectedCase.initials.charCodeAt(0) % 4}`}>{selectedCase.initials}</div>
                     <div className="detail-author-copy">
@@ -1258,7 +1280,7 @@ function ModeratorWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUser; 
                     </section>
                   )}
 
-                  <section className="content-section"><div className="section-heading"><div><h3>Nội dung bình luận</h3><span>Ngôn ngữ gốc: tiếng Anh</span></div></div><blockquote>{selectedCase.body}</blockquote></section>
+                  <section className="content-section"><div className="section-heading"><div><h3>Nội dung bình luận</h3></div></div><blockquote>{selectedCase.body}</blockquote></section>
 
                   <section className="signals-section"><div className="section-heading"><div><h3>Điểm 6 nhãn độc hại</h3><span>{selectedCase.score_source ? `Kết quả model (${selectedCase.score_source})` : 'Điểm minh họa · chưa phải kết quả model'}</span></div><span className="synthetic-tag"><Sparkles size={11} />{selectedCase.source === 'SafeSpace Dashboard' ? 'DASHBOARD' : selectedCase.score_source ? 'LIVE' : 'MẪU'}</span></div>
                     <div className="signal-list">{Object.entries(selectedCase.signals).map(([label, value]) => <div className="signal-row" key={label}><span>{label}</span><div className="signal-track"><i className={value >= 0.50 ? 'signal-high' : value >= 0.20 ? 'signal-mid' : ''} style={{ width: `${Math.max(2, value * 100)}%` }} /></div><strong>{value.toFixed(2)}</strong></div>)}</div>
@@ -1387,6 +1409,12 @@ function ModeratorWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUser; 
   );
 }
 
+function commentPreview(body: string) {
+  const characters = Array.from(body.replace(/\s+/g, ' ').trim());
+  const limit = 160;
+  return characters.length > limit ? `${characters.slice(0, limit).join('').trimEnd()}…` : characters.join('');
+}
+
 function CaseAppealPanel({ item, currentUserId, backendOnline, onDecide }: {
   item: ReviewCase;
   currentUserId: string;
@@ -1450,6 +1478,10 @@ function CaseAppealPanel({ item, currentUserId, backendOnline, onDecide }: {
           {item.appeal_explanation && <p>{item.appeal_explanation}</p>}
           <small>Mỗi bình luận chỉ được kháng nghị một lần.</small>
         </div>
+      ) : item.appeal_status === 'PENDING_ASSIGNMENT' ? (
+        <p className="case-appeal-self-note">Đang chờ Admin phân công Moderator xem lại.</p>
+      ) : item.appeal_assigned_to !== currentUserId ? (
+        <p className="case-appeal-self-note">Người xử lý: {item.appeal_reviewer_name || 'Moderator được phân công'}.</p>
       ) : isOwnComment ? (
         <p className="case-appeal-self-note">Bạn là tác giả bình luận này nên không thể tự xử lý kháng nghị.</p>
       ) : (

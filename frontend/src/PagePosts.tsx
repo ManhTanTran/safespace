@@ -46,19 +46,27 @@ export function PagePosts({
   roleLabel = 'Quản lý Page',
 }: PagePostsProps) {
   const [posts, setPosts] = useState<PagePost[]>([]);
-  const [title, setTitle] = useState('');
-  const [body, setBody] = useState('');
+  const [drafts, setDrafts] = useState<Record<string, { title: string; body: string }>>({});
+  const { title = '', body = '' } = drafts[pageId] ?? {};
+  function editDraft(field: 'title' | 'body', value: string) {
+    setDrafts((current) => {
+      const draft = current[pageId] ?? { title: '', body: '' };
+      return { ...current, [pageId]: { ...draft, [field]: value } };
+    });
+  }
   const [loading, setLoading] = useState(true);
-  const [message, setMessage] = useState('');
-  const [error, setError] = useState('');
+  const [feedback, setFeedback] = useState<{ pageId: string; text: string; kind: 'success' | 'error' }>();
+  const [loadError, setLoadError] = useState('');
+  const loadedFeedback = feedback?.pageId === pageId ? feedback : undefined;
+  const message = loadedFeedback?.kind === 'success' ? loadedFeedback.text : '';
+  const error = loadError || (loadedFeedback?.kind === 'error' ? loadedFeedback.text : '');
   const [sending, setSending] = useState(false);
   const [reloadTick, setReloadTick] = useState(0);
 
   useEffect(() => {
     let active = true;
     setLoading(true);
-    setError('');
-    setMessage('');
+    setLoadError('');
     apiFetch(`/api/pages/${encodeURIComponent(pageId)}/posts`)
       .then(async (response) => {
         const payload = await response.json().catch(() => ({}));
@@ -70,7 +78,7 @@ export function PagePosts({
       .catch((caught) => {
         if (active) {
           setPosts([]);
-          setError(caught instanceof Error ? caught.message : 'Chưa tải được bài viết. Hãy kiểm tra backend.');
+          setLoadError(caught instanceof Error ? caught.message : 'Chưa tải được bài viết. Hãy kiểm tra backend.');
         }
       })
       .finally(() => {
@@ -85,8 +93,7 @@ export function PagePosts({
     const cleanBody = body.trim();
     if (!cleanTitle || !cleanBody || sending) return;
     setSending(true);
-    setError('');
-    setMessage('');
+    setFeedback(undefined);
     try {
       const response = await apiFetch(`/api/pages/${encodeURIComponent(pageId)}/posts`, {
         method: 'POST',
@@ -95,12 +102,16 @@ export function PagePosts({
       });
       const payload = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(payload.message || 'Chưa đăng được bài viết.');
-      setPosts((current) => [payload.post as PagePost, ...current]);
-      setTitle('');
-      setBody('');
-      setMessage('Đã đăng bài viết mới. Author đã tham gia Page có thể chọn bài viết này để bình luận.');
+      setDrafts((current) => {
+        if (current[pageId]?.title !== title || current[pageId]?.body !== body) return current;
+        const next = { ...current };
+        delete next[pageId];
+        return next;
+      });
+      setFeedback({ pageId, kind: 'success', text: 'Đã đăng bài viết mới. Author đã tham gia Page có thể chọn bài viết này để bình luận.' });
+      setReloadTick((value) => value + 1);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : 'Chưa đăng được bài viết.');
+      setFeedback({ pageId, kind: 'error', text: caught instanceof Error ? caught.message : 'Chưa đăng được bài viết.' });
     } finally {
       setSending(false);
     }
@@ -131,7 +142,7 @@ export function PagePosts({
               id={`page-post-title-${pageId}`}
               type="text"
               value={title}
-              onChange={(event) => setTitle(event.target.value)}
+              onChange={(event) => editDraft('title', event.target.value)}
               maxLength={200}
               required
               placeholder="Ví dụ: Chủ đề thảo luận tuần này về an toàn số…"
@@ -142,7 +153,7 @@ export function PagePosts({
             <textarea
               id={`page-post-body-${pageId}`}
               value={body}
-              onChange={(event) => setBody(event.target.value)}
+              onChange={(event) => editDraft('body', event.target.value)}
               maxLength={5000}
               rows={4}
               required

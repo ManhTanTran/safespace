@@ -822,9 +822,13 @@ class SafeSpaceRequestHandler(BaseHTTPRequestHandler):
             admin = self._require_role("community_admin", page_id)
             if admin is None:
                 return
-            approved = str(body.get("decision", "")) == "approve"
+            decision = body.get("decision")
+            if decision not in ("approve", "reject"):
+                self._send_json(422, {"code": "INVALID_DECISION", "message": "Hãy chọn chấp thuận hoặc từ chối."})
+                return
+            approved = decision == "approve"
             if not AUTH.decide_page_request(
-                admin_id=str(admin["user_id"]), request_id=unquote(match_resolve_request.group(2)), approve=approved
+                admin_id=str(admin["user_id"]), page_id=page_id, request_id=unquote(match_resolve_request.group(2)), approve=approved
             ):
                 self._send_json(404, {"code": "REQUEST_NOT_FOUND", "message": "Yêu cầu đã được xử lý hoặc không thuộc Page này."})
                 return

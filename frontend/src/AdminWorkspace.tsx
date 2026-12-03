@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { AlertTriangle, Archive, Check, ChevronDown, FileText, Globe2, KeyRound, LockKeyhole, LogOut, Moon, Plus, RotateCcw, Search, ShieldCheck, Sun, Trash2, UserPlus, Users, X } from 'lucide-react';
 import { apiFetch, THEME_STORAGE_KEY, userInitials, type AuthUser } from './AuthWorkspace';
 import { PagePosts } from './PagePosts';
+import { useWorkspaceTransition } from './useWorkspaceTransition';
 
 type PageMembership = {
   user_id?: string;
@@ -22,7 +23,20 @@ type ManagedPage = {
   access_mode: 'open' | 'locked';
   archived_at?: string | null;
   members?: PageMembership[];
+  requests?: { request_id: string; display_name: string; email: string }[];
+  appeals?: {
+    appeal_id: string; author_user_id: string; original_actor_id: string;
+    status: string; comment_author: string; body: string; appeal_reason: string; assigned_name?: string;
+  }[];
 };
+type PageSettings = Pick<ManagedPage, 'name' | 'external_id' | 'access_mode' | 'policy_text'>;
+type PageDraft = { base: PageSettings; changes: Partial<PageSettings> };
+
+function pageSettings(page: ManagedPage): PageSettings {
+  const { name, external_id, access_mode, policy_text } = page;
+  return { name, external_id, access_mode, policy_text };
+}
+
 type ModeratorAccount = {
   user_id: string;
   display_name: string;
@@ -63,11 +77,72 @@ function moderatorState(account: ModeratorAccount): { label: string; className: 
   return { label: 'Chưa phân công', className: 'is-unassigned' };
 }
 
+function PageReviewActions({ page, refresh }: { page: ManagedPage; refresh: () => Promise<void> }) {
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  const requests = page.requests ?? [];
+  const appeals = page.appeals ?? [];
+  if (page.archived_at || (!requests.length && !appeals.length && !message)) return null;
+
+  async function submit(path: string, body: Record<string, string>, success: string) {
+    if (busy) return;
+    setBusy(true);
+    setMessage('');
+    try {
+      const response = await apiFetch(`/api/admin/pages/${encodeURIComponent(page.page_id)}/${path}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+      });
+      if (!response.ok) throw new Error((await response.json()).message || 'Chưa lưu được thay đổi.');
+      setMessage(success);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Không kết nối được backend.');
+    } finally {
+      await refresh();
+      setBusy(false);
+    }
+  }
+
+  return <div className="page-review-actions">
+    {requests.length > 0 && <section><h3>Yêu cầu tham gia ({requests.length})</h3>
+      {requests.map(request => <div className="page-review-row" key={request.request_id}>
+        <div><strong>{request.display_name}</strong><small>{request.email}</small></div>
+        <div className="page-review-buttons">{(['approve', 'reject'] as const).map(decision =>
+          <button key={decision} type="button" disabled={busy} className="moderator-admin-secondary"
+            onClick={() => void submit(`requests/${encodeURIComponent(request.request_id)}`, { decision }, 'Đã xử lý yêu cầu tham gia.')}>
+            {decision === 'approve' ? 'Chấp thuận' : 'Từ chối'}
+          </button>)}</div>
+      </div>)}</section>}
+    {appeals.length > 0 && <section><h3>Kháng nghị ({appeals.length})</h3>{appeals.map(appeal => {
+      const reviewers = page.members?.filter(member => member.role === 'moderator' && member.status === 'active'
+        && member.user_id && member.user_id !== appeal.author_user_id && member.user_id !== appeal.original_actor_id) ?? [];
+      return <div className="page-review-row" key={appeal.appeal_id}>
+        <div><strong>{appeal.comment_author}</strong><p>{appeal.body}</p><small>Lý do kháng nghị: {appeal.appeal_reason}</small></div>
+        {appeal.status === 'ASSIGNED' ? <span>Đã giao cho {appeal.assigned_name}</span>
+          : reviewers.length === 0 ? <span>Cần thêm một Moderator độc lập cho Page để xem lại.</span>
+          : <form className="page-review-buttons" onSubmit={event => {
+            event.preventDefault();
+            const reviewer = String(new FormData(event.currentTarget).get('moderator_id') || '');
+            if (reviewers.some(member => member.user_id === reviewer)) void submit(`appeals/${encodeURIComponent(appeal.appeal_id)}/assign`,
+              { moderator_id: reviewer }, 'Đã phân công xem lại kháng nghị.');
+          }}>
+            <select name="moderator_id" aria-label={`Moderator xem lại kháng nghị của ${appeal.comment_author}`} defaultValue="" required disabled={busy}>
+              <option value="">Chọn Moderator xem lại…</option>
+              {reviewers.map(member => <option key={member.user_id} value={member.user_id}>{member.display_name}</option>)}
+            </select>
+            <button className="moderator-admin-secondary" disabled={busy}>Phân công</button>
+          </form>}
+      </div>;
+    })}</section>}
+    {message && <p role="status">{message}</p>}
+  </div>;
+}
+
 export function AdminWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUser; onLogout: () => void; onSwitchRole: () => void }) {
   const [theme, setTheme] = useState<'dark' | 'light'>(() => window.localStorage.getItem(THEME_STORAGE_KEY) === 'light' ? 'light' : 'dark');
   const [pages, setPages] = useState<ManagedPage[]>([]);
   const [accounts, setAccounts] = useState<ModeratorAccount[]>([]);
   const [activeSection, setActiveSection] = useState<'pages' | 'posts' | 'moderators'>('pages');
+  const sectionMotion = useWorkspaceTransition(activeSection);
   const [selectedPostPageId, setSelectedPostPageId] = useState('');
   const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState('');
@@ -78,7 +153,7 @@ export function AdminWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUse
   const [showCreatePage, setShowCreatePage] = useState(false);
   const [expandedPageId, setExpandedPageId] = useState<string | null>(null);
   const [pageSearch, setPageSearch] = useState('');
-  const [pageDrafts, setPageDrafts] = useState<Record<string, { name: string; external_id: string; access_mode: 'open' | 'locked'; policy_text: string }>>({});
+  const [pageDrafts, setPageDrafts] = useState<Record<string, PageDraft>>({});
   const [pageName, setPageName] = useState('');
   const [platform, setPlatform] = useState<(typeof PAGE_CREATION_PLATFORMS)[number]>('web');
   const [externalId, setExternalId] = useState('');
@@ -130,12 +205,6 @@ export function AdminWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUse
       const loadedPages: ManagedPage[] = Array.isArray(pagePayload.items) ? pagePayload.items : [];
       const loadedAccounts: ModeratorAccount[] = Array.isArray(accountPayload.items) ? accountPayload.items : [];
       setPages(loadedPages);
-      setPageDrafts((current) => Object.fromEntries(loadedPages.map((page) => [page.page_id, current[page.page_id] ?? {
-        name: page.name,
-        external_id: page.external_id ?? '',
-        access_mode: page.access_mode ?? 'open',
-        policy_text: page.policy_text ?? '',
-      }])));
       setAccounts(loadedAccounts);
       const activeLoadedPages = loadedPages.filter((page) => !page.archived_at);
       setCreatePageId((current) => activeLoadedPages.some((page) => page.page_id === current) ? current : activeLoadedPages[0]?.page_id ?? '');
@@ -184,36 +253,59 @@ export function AdminWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUse
     }
   }
 
+  function editPage<K extends keyof PageSettings>(page: ManagedPage, field: K, value: PageSettings[K]) {
+    setPageDrafts((current) => {
+      const draft = current[page.page_id] ?? { base: pageSettings(page), changes: {} };
+      const changes = { ...draft.changes, [field]: value };
+      if (value === page[field]) delete changes[field];
+      const base = field in draft.changes ? draft.base : { ...draft.base, [field]: page[field] };
+      return { ...current, [page.page_id]: { base, changes } };
+    });
+  }
+
+  function clearPageDraft(pageId: string) {
+    setPageDrafts((current) => {
+      const next = { ...current };
+      delete next[pageId];
+      return next;
+    });
+  }
+
   async function savePage(page: ManagedPage) {
-    const draft = pageDrafts[page.page_id] ?? {
-      name: page.name,
-      external_id: page.external_id ?? '',
-      access_mode: page.access_mode ?? 'open',
-      policy_text: page.policy_text ?? '',
-    };
+    const draft = pageDrafts[page.page_id];
+    if (!draft || savingPageId) return;
+    const fields = Object.keys(draft.changes) as (keyof PageSettings)[];
+    if (!fields.length) return;
     setSavingPageId(page.page_id);
     try {
-      const settingsResponse = await apiFetch(`/api/admin/pages/${encodeURIComponent(page.page_id)}/settings`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: draft.name, external_id: draft.external_id, access_mode: draft.access_mode }),
-      });
-      const settingsPayload = await settingsResponse.json().catch(() => ({}));
-      if (!settingsResponse.ok) throw new Error(settingsPayload.message || 'Không cập nhật được thông tin Page.');
-      const policyResponse = await apiFetch(`/api/admin/pages/${encodeURIComponent(page.page_id)}/policy`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ policy_text: draft.policy_text }),
-      });
-      const policyPayload = await policyResponse.json().catch(() => ({}));
-      if (!policyResponse.ok) throw new Error(policyPayload.message || 'Không lưu được quy tắc Page.');
-      setNotice(`Đã cập nhật Page “${draft.name}”.`);
+      const pagesResponse = await apiFetch('/api/admin/pages');
+      if (!pagesResponse.ok) throw new Error('Không tải được thiết lập mới nhất của Page.');
+      const latest = ((await pagesResponse.json()).items as ManagedPage[]).find((item) => item.page_id === page.page_id);
+      if (!latest || latest.archived_at) throw new Error('Page đã bị xóa hoặc lưu trữ.');
+      if (fields.some((field) => latest[field] !== draft.base[field] && latest[field] !== draft.changes[field])) {
+        throw new Error('Thiết lập đang chỉnh đã đổi ở phiên khác. Chọn “Bỏ bản nháp” để xem giá trị mới trước khi sửa lại.');
+      }
+      const updated = { ...pageSettings(latest), ...draft.changes };
+      const { policy_text, ...settings } = updated;
+      if (fields.some((field) => field !== 'policy_text')) {
+        const response = await apiFetch(`/api/admin/pages/${encodeURIComponent(page.page_id)}/settings`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(settings),
+        });
+        if (!response.ok) throw new Error((await response.json()).message || 'Không cập nhật được thông tin Page.');
+      }
+      if (fields.includes('policy_text')) {
+        const response = await apiFetch(`/api/admin/pages/${encodeURIComponent(page.page_id)}/policy`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ policy_text }),
+        });
+        if (!response.ok) throw new Error((await response.json()).message || 'Không lưu được quy tắc Page.');
+      }
+      clearPageDraft(page.page_id);
+      setNotice(`Đã cập nhật Page “${updated.name}”.`);
       setExpandedPageId(null);
-      await refresh(true);
     } catch (error) {
       setNotice(error instanceof Error ? error.message : 'Không cập nhật được Page.');
-      await refresh(true);
     } finally {
+      await refresh(true);
       setSavingPageId('');
     }
   }
@@ -443,7 +535,7 @@ export function AdminWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUse
           </div>
         </header>
 
-        <div className="community-admin-content moderator-admin-content">
+        <div ref={sectionMotion} className="community-admin-content moderator-admin-content">
           <div className="community-admin-heading moderator-admin-heading">
             <div><span>COMMUNITY ADMIN</span><h1>{activeSection === 'pages' ? 'Quản lý Page' : activeSection === 'posts' ? 'Bài viết Website' : 'Quản lý Moderator'}</h1><p>{activeSection === 'pages' ? 'Tạo Page, cập nhật quyền truy cập và quy tắc cộng đồng.' : activeSection === 'posts' ? 'Đăng và xem bài viết cho các Page nền tảng Website bạn quản lý.' : 'Tạo tài khoản, phân công Page và theo dõi phạm vi phụ trách.'}</p></div>
             <div className="moderator-admin-heading-actions">
@@ -522,23 +614,27 @@ export function AdminWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUse
                     const expanded = expandedPageId === page.page_id;
                     const moderatorMembers = page.members?.filter((member) => member.role === 'moderator') ?? [];
                     const activeModerators = moderatorMembers.filter((member) => member.status === 'active');
-                    const draft = pageDrafts[page.page_id] ?? { name: page.name, external_id: page.external_id ?? '', access_mode: page.access_mode ?? 'open', policy_text: page.policy_text ?? '' };
+                    const changes = pageDrafts[page.page_id]?.changes;
+                    const draft = { ...pageSettings(page), ...changes };
+                    const hasChanges = Boolean(changes && Object.keys(changes).length);
+                    const pageSaving = savingPageId === page.page_id;
                     return <article className={`admin-page-card admin-page-platform-${page.platform}${expanded ? ' is-expanded' : ''}${page.archived_at ? ' is-archived' : ''}`} key={page.page_id}>
                       <div className="admin-page-card-head">
                         <span className="admin-page-icon"><Globe2 size={17} aria-hidden="true" /></span>
-                        <span className="admin-page-card-title"><strong>{page.name}</strong><small>{PLATFORM_LABELS[page.platform] || page.platform}{page.external_id ? ` · ${page.external_id}` : ''}{page.archived_at ? <span className="admin-page-archived-status"> · Đã lưu trữ</span> : ''}</small></span>
+                        <span className="admin-page-card-title"><strong>{page.name}</strong><small>{PLATFORM_LABELS[page.platform] || page.platform}{page.external_id ? ` · ${page.external_id}` : ''}{!page.archived_at && Boolean(page.requests?.length || page.appeals?.length) && <strong> · {page.requests?.length ?? 0} yêu cầu · {page.appeals?.length ?? 0} kháng nghị</strong>}{page.archived_at ? <span className="admin-page-archived-status"> · Đã lưu trữ</span> : ''}</small></span>
                         <span className={`admin-page-access ${page.access_mode === 'locked' ? 'is-locked' : ''}`}>{page.access_mode === 'locked' ? <LockKeyhole size={13} aria-hidden="true" /> : <Users size={13} aria-hidden="true" />}{page.access_mode === 'locked' ? 'Cần duyệt' : 'Mở'}</span>
                         <span className="admin-page-mod-count" title={activeModerators.map((member) => member.display_name).join(', ') || 'Chưa phân công Moderator'}><strong>{activeModerators.length}</strong><small>Moderator</small></span>
                         <button type="button" className="admin-page-expand" aria-expanded={expanded} onClick={() => setExpandedPageId(expanded ? null : page.page_id)}>{expanded ? 'Thu gọn' : 'Quản lý Page'}<ChevronDown size={15} aria-hidden="true" /></button>
                       </div>
-                      {expanded && <div className="admin-page-editor">
+                      {expanded && <div className="admin-page-editor workspace-reveal">
                         {page.archived_at && <div className="admin-page-archived-note"><Archive size={15} aria-hidden="true" /><span><strong>Page đang lưu trữ.</strong> Author và Moderator không thể tham gia hoặc gửi nội dung mới. Bình luận, bài viết và quyết định cũ vẫn được giữ.</span></div>}
                         <div className="admin-page-editor-summary"><span><strong>{moderatorMembers.length}</strong> Moderator được phân công</span><span><strong>{page.platform === 'youtube' ? 'YouTube' : 'SafeSpace'}</strong> nguồn nội dung</span></div>
+                        <PageReviewActions page={page} refresh={() => refresh(true)} />
                         <div className="admin-page-form admin-page-settings-form">
-                          <label>Tên Page<input value={draft.name} onChange={(event) => setPageDrafts((current) => ({ ...current, [page.page_id]: { ...draft, name: event.target.value } }))} maxLength={100} required disabled={Boolean(page.archived_at)} /></label>
-                          {page.platform === 'youtube' && <label>Video ID / URL YouTube<input value={draft.external_id} onChange={(event) => setPageDrafts((current) => ({ ...current, [page.page_id]: { ...draft, external_id: event.target.value } }))} maxLength={300} required disabled={Boolean(page.archived_at)} /></label>}
-                          <label>Quyền tham gia<select value={draft.access_mode} onChange={(event) => setPageDrafts((current) => ({ ...current, [page.page_id]: { ...draft, access_mode: event.target.value as 'open' | 'locked' } }))} disabled={Boolean(page.archived_at)}><option value="open">Mở · Author tự tham gia</option><option value="locked">Khóa · Admin duyệt yêu cầu</option></select></label>
-                          <label className="admin-page-form-wide">Quy tắc cộng đồng<textarea value={draft.policy_text} onChange={(event) => setPageDrafts((current) => ({ ...current, [page.page_id]: { ...draft, policy_text: event.target.value } }))} maxLength={10000} rows={3} placeholder="Quy tắc để Moderator tham khảo…" disabled={Boolean(page.archived_at)} /></label>
+                          <label>Tên Page<input value={draft.name} onChange={(event) => editPage(page, 'name', event.target.value)} maxLength={100} required disabled={pageSaving || Boolean(page.archived_at)} /></label>
+                          {page.platform === 'youtube' && <label>Video ID / URL YouTube<input value={draft.external_id} onChange={(event) => editPage(page, 'external_id', event.target.value)} maxLength={300} required disabled={pageSaving || Boolean(page.archived_at)} /></label>}
+                          <label>Quyền tham gia<select value={draft.access_mode} onChange={(event) => editPage(page, 'access_mode', event.target.value as PageSettings['access_mode'])} disabled={pageSaving || Boolean(page.archived_at)}><option value="open">Mở · Author tự tham gia</option><option value="locked">Khóa · Admin duyệt yêu cầu</option></select></label>
+                          <label className="admin-page-form-wide">Quy tắc cộng đồng<textarea value={draft.policy_text} onChange={(event) => editPage(page, 'policy_text', event.target.value)} maxLength={10000} rows={3} placeholder="Quy tắc để Moderator tham khảo…" disabled={pageSaving || Boolean(page.archived_at)} /></label>
                         </div>
                         <div className="admin-page-editor-actions">
                           {page.platform === 'web' && !page.archived_at && <button type="button" className="moderator-admin-secondary" onClick={() => openPostsForPage(page.page_id)}><FileText size={14} aria-hidden="true" />Đăng &amp; xem bài viết</button>}
@@ -546,7 +642,8 @@ export function AdminWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUse
                             <button type="button" className="moderator-admin-secondary" onClick={() => void setPageArchived(page, !page.archived_at)} disabled={archivingPageId === page.page_id || deletingPageId === page.page_id}>{archivingPageId === page.page_id ? 'Đang cập nhật…' : page.archived_at ? <><RotateCcw size={14} aria-hidden="true" />Khôi phục Page</> : <><Archive size={14} aria-hidden="true" />Lưu trữ Page</>}</button>
                             <button type="button" className="admin-page-delete-action" onClick={() => void deletePage(page)} disabled={deletingPageId === page.page_id || archivingPageId === page.page_id || pages.length <= 1} title={pages.length <= 1 ? 'Không thể xóa Page cuối cùng bạn quản lý. Hãy tạo Page khác hoặc lưu trữ Page này.' : undefined}>{deletingPageId === page.page_id ? 'Đang xóa…' : <><Trash2 size={14} aria-hidden="true" />Xóa vĩnh viễn</>}</button>
                           </div>
-                          <button type="button" className="community-admin-primary" onClick={() => void savePage(page)} disabled={savingPageId === page.page_id || Boolean(page.archived_at)} title={page.archived_at ? 'Khôi phục Page trước khi chỉnh sửa thiết lập' : undefined}>{savingPageId === page.page_id ? 'Đang lưu…' : 'Lưu thay đổi'}</button>
+                          {hasChanges && <button type="button" className="moderator-admin-secondary" disabled={pageSaving} onClick={() => clearPageDraft(page.page_id)}>Bỏ bản nháp</button>}
+                          <button type="button" className="community-admin-primary" onClick={() => void savePage(page)} disabled={!hasChanges || Boolean(savingPageId) || Boolean(page.archived_at)} title={page.archived_at ? 'Khôi phục Page trước khi chỉnh sửa thiết lập' : undefined}>{savingPageId === page.page_id ? 'Đang lưu…' : 'Lưu thay đổi'}</button>
                         </div>
                       </div>}
                     </article>;

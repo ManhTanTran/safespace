@@ -91,3 +91,26 @@ def test_submit_idempotency_reuses_matching_payload_and_rejects_changed_payload(
     assert first["comment_id"] == second["comment_id"]
     assert (conflict_status, conflict_duplicate) == (409, False)
     assert conflict["code"] == "IDEMPOTENCY_CONFLICT"
+
+
+def test_missing_model_holds_clean_input_and_deleted_page_does_not_block_other_cases(tmp_path):
+    from backend.app.auth import AuthStore
+
+    path = tmp_path / "moderation.db"
+    store = SafeSpaceStore(path)
+    AuthStore(path)
+    ids = []
+    for key, page in [("a", "page-community-demo"), ("b", "page-youtube-demo")]:
+        _, record, _ = store.submit_comment(idempotency_key=key, page_id=page, body="Hello!", author_user_id="author-a")
+        ids.append(record["comment_id"])
+        assert store.process_pending_batch() == 1
+        assert store.list_author_page_comments(page) == []
+    before = store.list_queue_cases()
+    assert {case["comment_id"] for case in before} == set(ids)
+    assert all(case["analysis_status"] == "FAILED" and case["content_status"] == "PENDING" for case in before)
+    assert store.delete_page("page-community-demo")["cases"] == 1
+    _, new, _ = store.submit_comment(idempotency_key="c", page_id="page-youtube-demo", body="Hello again!")
+    assert store.process_pending_batch() == 1
+    cases = store.list_queue_cases()
+    assert {case["comment_id"] for case in cases} == {ids[1], new["comment_id"]}
+    assert len({case["case_id"] for case in before + cases}) == 3

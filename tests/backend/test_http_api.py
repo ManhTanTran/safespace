@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from types import SimpleNamespace
 from http.server import ThreadingHTTPServer
 from threading import Thread
 from urllib.error import HTTPError
@@ -33,6 +34,11 @@ def _request(base_url: str, method: str, path: str, body=None, headers=None):
 @pytest.fixture
 def api(tmp_path, monkeypatch):
     store = SafeSpaceStore(tmp_path / "api.db")
+    # Exercise trained-model routing without downloading weights or using a real provider.
+    def predict_batch(texts):
+        return [SimpleNamespace(scores=store.analyzer._heuristic_scores(text), release_id="test-bundle") for text in texts]
+
+    monkeypatch.setattr(store.analyzer, "_bundle_engine", SimpleNamespace(predict_batch=predict_batch))
     monkeypatch.setattr(server, "STORE", store)
     monkeypatch.setattr(server, "AUTH", AuthStore(tmp_path / "api.db"))
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.SafeSpaceRequestHandler)
@@ -127,6 +133,7 @@ def test_author_page_feed_recent_and_all_views(api):
         assert status == 202
         if (index + 1) % 90 == 0:
             store.process_pending_batch()
+    store.process_pending_batch()
     path = f"/api/author/page-comments?page_id={page_id}"
     status, recent = _request(base_url, "GET", f"{path}&view=recent", headers=author)
     assert status == 200
@@ -201,7 +208,7 @@ def test_locked_page_from_join_request_to_author_receiving_moderator_decision(ap
     assert status == 202
     assert submitted["post_id"] == post_id
     _, immediate_feed = _request(base_url, "GET", f"/api/author/page-comments?page_id={page_id}&post_id={post_id}", headers=author)
-    assert [item["comment_id"] for item in immediate_feed["items"]] == [submitted["comment_id"]]
+    assert immediate_feed["items"] == []
     status, clean = _request(base_url, "POST", "/api/author/comments", {
         "body": "Thank you for sharing this helpful explanation.", "page_id": page_id, "post_id": post_id,
     }, {**author, "Idempotency-Key": "clean-comment"})
@@ -209,7 +216,7 @@ def test_locked_page_from_join_request_to_author_receiving_moderator_decision(ap
     assert store.process_pending_batch() == 2
     assert store.process_pending_llm_batch() == 1
     _, pending_feed = _request(base_url, "GET", f"/api/author/page-comments?page_id={page_id}&post_id={post_id}", headers=author)
-    assert submitted["comment_id"] in [item["comment_id"] for item in pending_feed["items"]]
+    assert [item["comment_id"] for item in pending_feed["items"]] == [clean["comment_id"]]
 
     _, summary = _request(base_url, "GET", "/api/moderation/pages/summary", headers=moderator)
     row = next(row for row in summary["items"] if row["page_id"] == page_id)
@@ -1058,7 +1065,18 @@ def test_appeal_visible_to_all_page_moderators_single_appeal_per_comment_and_res
         other_mod,
     )[0] == 403
 
-    # Any Page moderator (here mod2) restores the comment via appeal resolution; second moderator cannot re-resolve.
+    # Admin must choose an independent reviewer before a Page moderator can decide.
+    reviewer_id = _request(base_url, "GET", "/api/auth/me", headers=mod2)[1]["user"]["user_id"]
+    original_id = _request(base_url, "GET", "/api/auth/me", headers=mod1)[1]["user"]["user_id"]
+    assign_url = f"/api/admin/pages/{page_id}/appeals/{appeal_id}/assign"
+    decision_url = f"/api/moderation/appeals/{appeal_id}/decision"
+    action = {"action": "APPROVE", "explanation": "Đã xem lại."}
+    assert _request(base_url, "POST", decision_url, action, mod2)[0] == 403
+    assert _request(base_url, "POST", f"/api/moderation/cases/{hidden_case['case_id']}/decision",
+                    {**action, "reason": "Xem lại", "expected_version": case_row["row_version"]}, mod1)[0] == 409
+    assert _request(base_url, "POST", assign_url, {"moderator_id": original_id}, admin)[0] == 422
+    assert _request(base_url, "POST", assign_url, {"moderator_id": reviewer_id}, admin)[0] == 200
+    assert _request(base_url, "POST", decision_url, action, mod1)[0] == 403
     res_status, res_payload = _request(
         base_url,
         "POST",
@@ -1124,13 +1142,14 @@ def test_appeal_visible_to_all_page_moderators_single_appeal_per_comment_and_res
         author,
     )
     assert status2 == 201
-    # Original moderator (mod1) can also directly resolve an appeal on this Page.
+    assign_second = f"/api/admin/pages/{page_id}/appeals/{appeal2['appeal_id']}/assign"
+    assert _request(base_url, "POST", assign_second, {"moderator_id": reviewer_id}, admin)[0] == 200
     assert _request(
         base_url,
         "POST",
         f"/api/moderation/appeals/{appeal2['appeal_id']}/decision",
         {"action": "HIDE", "explanation": "Giữ nguyên quyết định ẩn."},
-        mod1,
+        mod2,
     )[0] == 200
     assert _request(
         base_url,
@@ -1211,3 +1230,26 @@ def test_appeal_visible_to_all_page_moderators_single_appeal_per_comment_and_res
     )
     assert banned_appeal_status == 403
     assert banned_appeal_payload["code"] == "PAGE_BANNED"
+
+
+def test_shared_post_excludes_held_and_failed_comments_from_another_author(api):
+    base_url, store = api
+    author = _account_headers("author")
+    admin = _account_headers("community_admin")
+    page = "page-community-demo"
+    post = _request(base_url, "POST", f"/api/pages/{page}/posts", {"title": "Tin", "body": "Tin mới"}, admin)[1]["post"]["post_id"]
+    server.AUTH.create_account(email="other@flow.test", display_name="Author B", password="Password-Other123", role="author")
+    _, token = server.AUTH.login(email="other@flow.test", password="Password-Other123")
+    other = {"Cookie": f"safespace_session={token}"}
+    for key, body in [("clean", "Thank you"), ("flagged", "You are an idiot. Shut up."), ("long", "word " * 280)]:
+        assert _request(base_url, "POST", "/api/author/comments", {"page_id": page, "post_id": post, "body": body},
+                        {**author, "Idempotency-Key": key})[0] == 202
+    assert store.process_pending_batch() == 3
+    for suffix in ("", f"&post_id={post}"):
+        status, feed = _request(base_url, "GET", f"/api/author/page-comments?page_id={page}&view=all{suffix}", headers=other)
+        assert status == 200
+        assert [row["body"] for row in feed["items"]] == ["Thank you"]
+    posts = _request(base_url, "GET", f"/api/pages/{page}/posts", headers=other)[1]["items"]
+    assert next(row for row in posts if row["post_id"] == post)["comment_count"] == 1
+    mine = _request(base_url, "GET", "/api/author/comments", headers=author)[1]["items"]
+    assert len(mine) == 3

@@ -522,11 +522,12 @@ class AuthStore:
                 )
         return True
 
-    def decide_page_request(self, *, admin_id: str, request_id: str, approve: bool) -> bool:
+    def decide_page_request(self, *, admin_id: str, page_id: str, request_id: str, approve: bool) -> bool:
         now = _format_time(_utc_now())
         with self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
             request = conn.execute(
-                "SELECT r.* FROM page_access_requests r JOIN pages p ON p.page_id = r.page_id WHERE r.request_id = ? AND r.status = 'pending' AND p.archived_at IS NULL", (request_id,)
+                "SELECT r.* FROM page_access_requests r JOIN pages p ON p.page_id = r.page_id WHERE r.request_id = ? AND r.page_id = ? AND r.status = 'pending' AND p.archived_at IS NULL", (request_id, page_id)
             ).fetchone()
             if request is None:
                 return False

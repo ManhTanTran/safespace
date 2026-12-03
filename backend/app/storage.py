@@ -903,16 +903,12 @@ class SafeSpaceStore:
             if outcome.content_status not in ("HELD", "PENDING"):
                 return
 
-            count_row = conn.execute(
-                "SELECT COUNT(*) AS cnt FROM moderation_cases"
-            ).fetchone()
             existing_case = conn.execute(
                 "SELECT 1 FROM moderation_cases WHERE comment_id = ?", (comment_id,)
             ).fetchone()
             if existing_case:
                 return
-            seq_num = 3000 + int(count_row["cnt"] if count_row else 0) + 1
-            case_id = f"YT-{seq_num}"
+            case_id = f"YT-{uuid.uuid4().hex}"
             context_msg = (
                 f"Nguồn: {source} (ID video: {video_id}). "
                 f"Model: {outcome.release_id} ({outcome.score_source}). "
@@ -1180,7 +1176,7 @@ class SafeSpaceStore:
                         SELECT COUNT(*)
                         FROM comments c
                         WHERE c.post_id = p.post_id
-                          AND (c.content_status = 'PUBLISHED' OR (c.author_user_id IS NOT NULL AND c.content_status IN ('PENDING', 'HELD')))
+                          AND c.content_status = 'PUBLISHED'
                     ) AS comment_count
                 FROM page_posts p
                 WHERE p.page_id = ?
@@ -1267,7 +1263,7 @@ class SafeSpaceStore:
                     SELECT comment_id, post_id, author, initials, body, source, created_at, published_time
                     FROM comments
                     WHERE page_id = ? AND post_id = ?
-                      AND (content_status = 'PUBLISHED' OR (author_user_id IS NOT NULL AND content_status IN ('PENDING', 'HELD')))
+                      AND content_status = 'PUBLISHED'
                     ORDER BY created_at DESC, comment_id DESC
                     LIMIT ?
                     """,
@@ -1278,7 +1274,7 @@ class SafeSpaceStore:
                     """
                     SELECT comment_id, post_id, author, initials, body, source, created_at, published_time
                     FROM comments
-                    WHERE page_id = ? AND (content_status = 'PUBLISHED' OR (author_user_id IS NOT NULL AND content_status IN ('PENDING', 'HELD')))
+                    WHERE page_id = ? AND content_status = 'PUBLISHED'
                     ORDER BY created_at DESC, comment_id DESC
                     LIMIT ?
                     """,
@@ -1371,7 +1367,7 @@ class SafeSpaceStore:
         return 201, {
             "appeal_id": appeal_id,
             "status": "PENDING_ASSIGNMENT",
-            "message": "Đã gửi kháng nghị. Các Moderator của Page sẽ xem xét và quyết định có khôi phục bình luận hay không.",
+            "message": "Đã gửi kháng nghị. Admin sẽ phân công một Moderator khác xem lại.",
         }
 
     def list_page_appeals(self, page_id: str) -> list[dict[str, Any]]:
@@ -1395,6 +1391,7 @@ class SafeSpaceStore:
 
     def assign_appeal(self, *, page_id: str, appeal_id: str, moderator_id: str) -> tuple[int, dict[str, Any]]:
         with self._lock, self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
             row = conn.execute(
                 """
                 SELECT a.* FROM moderation_appeals a JOIN comments c ON c.comment_id = a.comment_id
@@ -1468,6 +1465,8 @@ class SafeSpaceStore:
                 return 409, {"code": "APPEAL_ALREADY_RESOLVED", "message": "Kháng nghị này đã được một Moderator khác xử lý."}
             if actor_id == str(appeal["author_user_id"]):
                 return 403, {"code": "SELF_REVIEW_FORBIDDEN", "message": "Bạn không thể tự xử lý kháng nghị cho bình luận của chính mình."}
+            if appeal["status"] != "ASSIGNED" or appeal["assigned_to"] != actor_id or appeal["original_actor_id"] == actor_id:
+                return 403, {"code": "APPEAL_REVIEWER_REQUIRED", "message": "Chỉ Moderator độc lập được Admin phân công mới có thể xử lý kháng nghị."}
             case = conn.execute("SELECT row_version FROM moderation_cases WHERE case_id = ?", (appeal["case_id"],)).fetchone()
             if case is None:
                 return 404, {"code": "CASE_NOT_FOUND", "message": "Không tìm thấy case gốc."}
@@ -1628,6 +1627,7 @@ class SafeSpaceStore:
                     c.llm_error_code,
                     c.created_at,
                     ma.appeal_id,
+                    ma.assigned_to AS appeal_assigned_to,
                     ma.status AS appeal_status,
                     ma.reason AS appeal_reason,
                     ma.outcome AS appeal_outcome,
@@ -1713,6 +1713,7 @@ class SafeSpaceStore:
                     "appeal_updated_at": r["appeal_updated_at"],
                     "appeal_original_decision": r["appeal_original_decision"],
                     "appeal_original_explanation": r["appeal_original_explanation"],
+                    "appeal_assigned_to": r["appeal_assigned_to"],
                     "appeal_reviewer_name": r["appeal_reviewer_name"],
                 }
             )
@@ -1968,6 +1969,7 @@ class SafeSpaceStore:
         now = _utc_now()
 
         with self._lock, self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
             case_row = conn.execute(
                 "SELECT * FROM moderation_cases WHERE case_id = ?", (case_id,)
             ).fetchone()
@@ -1979,6 +1981,9 @@ class SafeSpaceStore:
                     "code": "VERSION_CONFLICT",
                     "message": "Case was modified by another moderator action.",
                 }
+
+            if conn.execute("SELECT 1 FROM moderation_appeals WHERE case_id = ? LIMIT 1", (case_id,)).fetchone():
+                return 409, {"code": "CASE_APPEALED", "message": "Ca này đã có kháng nghị. Hãy xem kết quả trong phần Kháng nghị."}
 
             new_version = int(case_row["row_version"]) + 1
             conn.execute(
