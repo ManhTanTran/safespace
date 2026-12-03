@@ -19,7 +19,7 @@ from .local_env import load_local_env
 load_local_env()
 
 from .storage import PageDeletionInProgressError, SafeSpaceStore
-from .auth import AUTH, DEFAULT_MODERATOR_TEMP_PASSWORD, PageArchivedError, SESSION_LIFETIME
+from .auth import AUTH, DEFAULT_MODERATOR_TEMP_PASSWORD, PageArchivedError, PageSettingsConflict, SESSION_LIFETIME
 from .openrouter_client import OpenRouterClient
 from .model_tests import get_model_test, start_model_test
 
@@ -657,12 +657,17 @@ class SafeSpaceRequestHandler(BaseHTTPRequestHandler):
             if self._require_role("community_admin", page_id) is None:
                 return
             try:
-                updated = AUTH.update_page_settings(
-                    page_id=page_id,
-                    name=str(body.get("name", "")),
-                    external_id=str(body.get("external_id", "")),
-                    access_mode=str(body.get("access_mode", "")),
-                )
+                if "changes" in body:
+                    changes, expected = body["changes"], body.get("expected")
+                    if not isinstance(changes, dict) or not isinstance(expected, dict):
+                        raise ValueError("Cần có thiết lập đã sửa và giá trị gốc.")
+                else:
+                    changes = {field: str(body.get(field, "")) for field in ("name", "external_id", "access_mode")}
+                    expected = None
+                updated = AUTH.update_page_settings(page_id=page_id, changes=changes, expected=expected)
+            except PageSettingsConflict as exc:
+                self._send_json(409, {"code": "PAGE_SETTINGS_CONFLICT", "message": str(exc)})
+                return
             except PageArchivedError as exc:
                 self._send_json(409, {"code": "PAGE_ARCHIVED", "message": str(exc)})
                 return

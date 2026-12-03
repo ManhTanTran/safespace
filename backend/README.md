@@ -34,7 +34,7 @@ py -3.11 -m backend.app.seed_demo_posts
 
 Các bài mẫu được viết rõ là nội dung demo. Database SQLite và tài khoản vẫn chỉ nằm trên máy local; chúng không được commit lên Git.
 
-Community Admin quản lý Page ở `/admin`. Có thể tạo Page YouTube, Website, Facebook, Instagram hoặc TikTok; mở cho Author tự tham gia hoặc khóa để chờ Admin duyệt. Moderator có thể được gán vào nhiều Page, với một Moderator chính cho mỗi Page.
+Community Admin quản lý Page ở `/admin`. Có thể tạo Page Website hoặc YouTube, mở cho Author tự tham gia hoặc khóa để chờ Admin duyệt. Moderator có thể được phân công vào nhiều Page. Các Moderator trên cùng Page có quyền ngang nhau.
 
 Trong **Quản lý thành viên**, Community Admin tạo Moderator bằng một tên tài khoản từ 3–32 ký tự (chữ, số, `.`, `_`, `-`) và chọn Page. Mật khẩu tạm ban đầu luôn là **`123456`**; Moderator bắt buộc đổi mật khẩu ngay lần đăng nhập đầu tiên. Admin chỉ nhìn thấy mật khẩu tạm vừa tạo/reset; mật khẩu đã đổi không thể xem lại. Có thể tạo Moderator cho Page YouTube demo từ PowerShell:
 
@@ -48,7 +48,7 @@ Author mở Page ở `/author`; trong **Thảo luận** và **Bình luận của
 
 Các API moderation, pipeline và Model Test yêu cầu session Moderator; hàng đợi, chi tiết và quyết định chỉ áp dụng cho Page moderator được phân công. Comment từ YouTube Extension là danh tính người bình luận bên ngoài, không phải tài khoản Author SafeSpace. Backend tiếp tục chỉ bind loopback, nên đăng nhập này dành cho prototype trên máy local, chưa phải triển khai Internet.
 
-Author có thể kháng nghị một lần cho mỗi quyết định cuối cùng của comment mình. Kháng nghị ở trạng thái chờ cho đến khi Community Admin phân công một Moderator khác với người ra quyết định ban đầu và khác tác giả comment; lượt xem lại tạo một quyết định mới, vẫn giữ quyết định cũ trong lịch sử. Moderator của Page YouTube có thể xuất CSV chỉ gồm comment đã quyết định ẩn để thao tác ẩn/ban thủ công; SafeSpace không tự thay đổi dữ liệu trên YouTube.
+Author có thể kháng nghị một lần cho mỗi bình luận của mình đã bị ẩn. Kháng nghị ở trạng thái chờ cho đến khi Community Admin phân công một Moderator khác với người ra quyết định ban đầu và khác tác giả comment; lượt xem lại tạo một quyết định mới, vẫn giữ quyết định cũ trong lịch sử. Moderator của Page YouTube có thể xuất CSV chỉ gồm comment đã quyết định ẩn để thao tác ẩn/ban thủ công; SafeSpace không tự thay đổi dữ liệu trên YouTube.
 
 ## Nhập comment ban đầu cho Page YouTube
 
@@ -83,7 +83,7 @@ Trong **Review queue**, chọn **Xóa dữ liệu cũ** để xóa bình luận,
 
 ## Phạm vi an toàn
 
-Đây là prototype cục bộ: có đăng nhập Author/Moderator và phân quyền API cơ bản, nhưng chưa dành cho mạng nội bộ hoặc Internet. Server từ chối bind vào địa chỉ không phải loopback. Nếu chưa có model bundle được duyệt, backend dùng heuristic dự phòng; kết quả đó không phải kiểm duyệt production.
+Đây là prototype cục bộ: có đăng nhập Author/Moderator và phân quyền API cơ bản, nhưng chưa dành cho mạng nội bộ hoặc Internet. Server từ chối bind vào địa chỉ không phải loopback. Khi chưa nạp model, backend dùng heuristic dự phòng để hỗ trợ xếp ưu tiên và giữ bình luận để Moderator kiểm tra.
 
 ## Dùng Detoxify Original để thử cục bộ
 

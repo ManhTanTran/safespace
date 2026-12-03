@@ -364,26 +364,35 @@ export function AuthorWorkspace({ user, onLogout, onSwitchRole }: AuthorWorkspac
     window.history.replaceState(null, '', url);
   }, [pagesLoaded, selectedPageId, canOpenSelectedPage]);
 
+  const refreshSequence = useRef(0);
+  const appliedRefresh = useRef(0);
+
   async function refreshComments() {
+    const sequence = ++refreshSequence.current;
     try {
       const [response, pageResponse] = await Promise.all([
         apiFetch('/api/author/comments'),
         apiFetch('/api/pages'),
       ]);
+      if (sequence < appliedRefresh.current) return;
       if (response.status === 401 || pageResponse.status === 401) { onLogout(); return; }
-      if (response.ok) {
-        const payload = await response.json();
-        setComments(Array.isArray(payload.items) ? payload.items : []);
-      }
-      if (pageResponse.ok) {
-        const pagePayload = await pageResponse.json();
-        const nextPages: AccessiblePage[] = Array.isArray(pagePayload.items) ? pagePayload.items : [];
-        setPages(nextPages);
+      const [payload, pagePayload] = await Promise.all([
+        response.ok ? response.json() : null,
+        pageResponse.ok ? pageResponse.json() : null,
+      ]);
+      if (sequence < appliedRefresh.current) return;
+      appliedRefresh.current = sequence;
+      if (payload) setComments(Array.isArray(payload.items) ? payload.items : []);
+      if (pagePayload) {
+        setPages(Array.isArray(pagePayload.items) ? pagePayload.items : []);
         setPagesLoaded(true);
       }
       setSynced(response.ok && pageResponse.ok);
     } catch {
-      setSynced(false);
+      if (sequence >= appliedRefresh.current) {
+        appliedRefresh.current = sequence;
+        setSynced(false);
+      }
     } finally {
       setLoading(false);
     }
@@ -403,24 +412,29 @@ export function AuthorWorkspace({ user, onLogout, onSwitchRole }: AuthorWorkspac
       return;
     }
     let active = true;
+    let sequence = 0;
+    let applied = 0;
     async function loadPosts(isInitial = false) {
+      const request = ++sequence;
       if (active && isInitial) { setPostsLoading(true); setPostsError(''); }
       try {
         const response = await apiFetch(`/api/pages/${encodeURIComponent(selectedPageId)}/posts`);
         const payload = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(payload.message || 'Không tải được danh sách bài viết.');
-        if (active) {
+        if (active && request >= applied) {
+          applied = request;
           const items: PagePost[] = Array.isArray(payload.items) ? payload.items : [];
           setPagePosts(items);
           setSelectedPostId((current) => current && items.some((post) => post.post_id === current) ? current : '');
         }
       } catch (error) {
-        if (active) {
+        if (active && request >= applied) {
+          applied = request;
           setPagePosts([]);
           setPostsError(error instanceof Error ? error.message : 'Không tải được danh sách bài viết.');
         }
       } finally {
-        if (active) setPostsLoading(false);
+        if (active && request >= applied) setPostsLoading(false);
       }
     }
     void loadPosts(true);
@@ -437,25 +451,30 @@ export function AuthorWorkspace({ user, onLogout, onSwitchRole }: AuthorWorkspac
     }
     let active = true;
     setPublishedComments([]);
+    let sequence = 0;
+    let applied = 0;
     async function loadPublishedComments(isInitial = false) {
+      const request = ++sequence;
       if (active && isInitial) { setPublishedLoading(true); setPublishedError(''); }
       try {
         const postQuery = isWebsitePage && selectedPostId ? `&post_id=${encodeURIComponent(selectedPostId)}` : '';
         const response = await apiFetch(`/api/author/page-comments?page_id=${encodeURIComponent(selectedPageId)}${postQuery}&view=${showAllComments ? 'all' : 'recent'}`);
         const payload = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(payload.message || 'Không tải được thảo luận.');
-        if (active) {
+        if (active && request >= applied) {
+          applied = request;
           const items: PublishedPageComment[] = Array.isArray(payload.items) ? payload.items : [];
           setPublishedComments(showAllComments ? items : items.slice(0, AUTHOR_DISCUSSION_PREVIEW_LIMIT));
           setHasMoreComments(Boolean(payload.has_more) || (!showAllComments && items.length > AUTHOR_DISCUSSION_PREVIEW_LIMIT));
         }
       } catch (error) {
-        if (active) {
+        if (active && request >= applied) {
+          applied = request;
           setPublishedComments([]);
           setPublishedError(error instanceof Error ? error.message : 'Không tải được thảo luận.');
         }
       } finally {
-        if (active) setPublishedLoading(false);
+        if (active && request >= applied) setPublishedLoading(false);
       }
     }
     void loadPublishedComments(true);
@@ -911,7 +930,8 @@ function AuthorCommentCard({ comment, onUpdated, onOpenPost }: { comment: Author
         <div className="author-appeal-status">
           <strong>
             {comment.appeal_status === 'RESOLVED'
-              ? (comment.appeal_outcome === 'Approved' ? 'Kết quả kháng nghị: Đã khôi phục bình luận' : 'Kết quả kháng nghị: Giữ nguyên trạng thái ẩn')
+              ? (comment.appeal_outcome === 'CancelledByBan' ? 'Kháng nghị đã đóng do bạn bị chặn khỏi Page'
+                : comment.appeal_outcome === 'Approved' ? 'Kết quả kháng nghị: Đã khôi phục bình luận' : 'Kết quả kháng nghị: Giữ nguyên trạng thái ẩn')
               : comment.appeal_status === 'PENDING_ASSIGNMENT'
                 ? 'Đã gửi kháng nghị · đang chờ Admin phân công'
                 : 'Đã phân công Moderator xem lại'}

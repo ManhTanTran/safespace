@@ -1400,6 +1400,12 @@ class SafeSpaceStore:
             ).fetchone()
             if row is None:
                 return 404, {"code": "APPEAL_NOT_FOUND", "message": "Kháng nghị không còn chờ phân công."}
+            if not conn.execute(
+                """SELECT 1 FROM page_memberships m JOIN pages p ON p.page_id = m.page_id
+                   WHERE m.page_id = ? AND m.user_id = ? AND m.role = 'moderator' AND m.status = 'active'
+                   AND p.archived_at IS NULL""", (page_id, moderator_id),
+            ).fetchone():
+                return 422, {"code": "MODERATOR_NOT_ASSIGNED", "message": "Chỉ phân công cho Moderator đang hoạt động trên Page này."}
             if moderator_id in {str(row["author_user_id"]), str(row["original_actor_id"])}:
                 return 422, {"code": "APPEAL_REVIEWER_NOT_INDEPENDENT", "message": "Người xem lại phải khác tác giả comment và moderator đã quyết định ban đầu."}
             conn.execute(
@@ -1644,7 +1650,7 @@ class SafeSpaceStore:
                     SELECT a2.appeal_id
                     FROM moderation_appeals a2
                     WHERE a2.comment_id = c.comment_id
-                    ORDER BY a2.created_at DESC
+                    ORDER BY CASE WHEN a2.status IN ('PENDING_ASSIGNMENT', 'ASSIGNED') THEN 0 ELSE 1 END, a2.created_at DESC
                     LIMIT 1
                 )
                 LEFT JOIN moderation_decisions orig_dec ON orig_dec.decision_id = ma.decision_id

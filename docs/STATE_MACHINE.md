@@ -31,11 +31,11 @@ Phải phân biệt **analysis status** (có inference hay chưa) và **content 
 
 ## E. Appeal
 
-- Mỗi moderation decision nhận tối đa một appeal, do Author của comment gửi.
+- Mỗi bình luận đã bị ẩn nhận tối đa một kháng nghị do Author của bình luận gửi.
 - `SUBMITTED` → `UNDER_REVIEW` → `ACCEPTED` hoặc `REJECTED`.
 - Nếu chưa có Moderator khác được phân công, appeal ở `WAITING_FOR_REVIEWER`; Community Admin nhận thông báo và phải phân công một Moderator khác.
 - Người xử lý appeal không được là Moderator đã đưa ra quyết định gốc hoặc là Author của comment.
-- Appeal gắn `decision_id` đã có; kết quả review tạo moderation decision mới, không ghi đè/xóa quyết định cũ.
+- Appeal gắn `decision_id` đã có; kết quả review tạo moderation decision mới, không ghi đè/xóa quyết định cũ. Nếu Author bị chặn khỏi Page, kháng nghị đang mở đóng với kết quả `CancelledByBan` và lý do được ghi trong lệnh chặn.
 - Bình luận từ external commenter của YouTube không thể gửi appeal qua SafeSpace Author workspace; người đó dùng quy trình của YouTube.
 
 ## F. YouTube Page import

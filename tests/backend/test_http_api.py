@@ -1219,7 +1219,7 @@ def test_appeal_visible_to_all_page_moderators_single_appeal_per_comment_and_res
             "SELECT status, outcome, explanation FROM moderation_appeals WHERE appeal_id = ?",
             (appeal3["appeal_id"],),
         ).fetchone()
-    assert row3 == ("RESOLVED", "Hidden", "Tái phạm nhiều lần trên Page.")
+    assert row3 == ("RESOLVED", "CancelledByBan", "Tái phạm nhiều lần trên Page.")
 
     banned_appeal_status, banned_appeal_payload = _request(
         base_url,
@@ -1253,3 +1253,21 @@ def test_shared_post_excludes_held_and_failed_comments_from_another_author(api):
     assert next(row for row in posts if row["post_id"] == post)["comment_count"] == 1
     mine = _request(base_url, "GET", "/api/author/comments", headers=author)[1]["items"]
     assert len(mine) == 3
+
+
+def test_page_settings_merge_independent_changes_and_reject_conflicts(api):
+    base_url, _ = api
+    admin = _account_headers("community_admin")
+    page = _request(base_url, "POST", "/api/admin/pages", {"name": "Page UX", "platform": "web"}, admin)[1]["page"]
+    path = f"/api/admin/pages/{page['page_id']}/settings"
+
+    def update(changes, expected):
+        return _request(base_url, "POST", path, {"changes": changes, "expected": expected}, admin)
+
+    assert update({"name": "Tên mới"}, {"name": "Page UX"})[0] == 200
+    assert update({"policy_text": "Giữ lịch sự"}, {"policy_text": ""})[0] == 200
+    status, conflict = update({"name": "Tên cũ bị ghi đè", "policy_text": "Sai"}, {"name": "Page UX", "policy_text": "Giữ lịch sự"})
+    assert status == 409
+    assert conflict["code"] == "PAGE_SETTINGS_CONFLICT"
+    saved = server.AUTH.get_page(page["page_id"])
+    assert (saved["name"], saved["policy_text"]) == ("Tên mới", "Giữ lịch sự")

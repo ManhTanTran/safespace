@@ -447,8 +447,7 @@ function ModeratorWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUser; 
   const [filter, setFilter] = useState<FilterKey>('all');
   const [queueOrder, setQueueOrder] = useState<QueueOrder>('priority');
   const [query, setQuery] = useState('');
-  const [decisionAction, setDecisionAction] = useState<Decision | null>(null);
-  const [decisionExplanation, setDecisionExplanation] = useState('');
+  const [decisionDraft, setDecisionDraft] = useState<{ caseId: string; action: Decision | null; explanation: string } | null>(null);
   const [banReason, setBanReason] = useState('');
   const [banReasonError, setBanReasonError] = useState('');
   const [banFormOpen, setBanFormOpen] = useState(false);
@@ -720,6 +719,15 @@ function ModeratorWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUser; 
     });
   }, [cases, filter, query]);
   const selectedCase = visibleCases.find((item) => item.id === selectedId) ?? visibleCases[0];
+  const currentDraft = decisionDraft?.caseId === selectedCase?.id ? decisionDraft : null;
+  const decisionAction = currentDraft?.action ?? null;
+  const decisionExplanation = currentDraft?.explanation ?? '';
+  function setDecisionAction(action: Decision) {
+    if (selectedCase) setDecisionDraft({ caseId: selectedCase.id, action, explanation: '' });
+  }
+  function setDecisionExplanation(explanation: string) {
+    if (selectedCase) setDecisionDraft({ caseId: selectedCase.id, action: decisionAction, explanation });
+  }
   const viewMotion = useWorkspaceTransition(`${workspaceMode}/${page}/${activePageId}`);
   const selectedAuthorHiddenCount = selectedCase?.author_hidden_count ?? 0;
   useEffect(() => {
@@ -804,8 +812,7 @@ function ModeratorWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUser; 
         if (res.ok) {
           await syncWithBackend(false);
           setNotice(`${selectedCase.id}: ${decisionLabel(action)} đã được lưu trong SafeSpace.`);
-          setDecisionAction(null);
-          setDecisionExplanation('');
+          setDecisionDraft((draft) => draft === currentDraft ? null : draft);
           return;
         }
         if (res.status === 409) {
@@ -826,8 +833,7 @@ function ModeratorWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUser; 
       ? { ...item, status: 'decided', decision: action, reason: explanation, decision_explanation: explanation }
       : item));
     setNotice(`${selectedCase.id}: ${decisionLabel(action)} chỉ được lưu trong phiên minh họa.`);
-    setDecisionAction(null);
-    setDecisionExplanation('');
+    setDecisionDraft(null);
   }
 
   async function clearOldCommentData() {
@@ -1198,7 +1204,7 @@ function ModeratorWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUser; 
                   </div>
                   <div ref={queueMotion} className="case-list" aria-label="Danh sách bình luận">
                     {!activePageId ? <div className="empty-state"><Users size={20} /><strong>Chưa được phân công vào Page</strong><span>Hãy nhờ Community Admin cấp quyền Moderator cho ít nhất một Page.</span></div> : visibleCases.length ? visibleCases.map((item) => (
-                      <button key={item.id} aria-pressed={selectedCase?.id === item.id} className={`case-row ${selectedCase?.id === item.id ? 'selected' : ''}`} onClick={() => { setSelectedId(item.id); setDecisionAction(null); setDecisionExplanation(''); setNotice(''); }}>
+                      <button key={item.id} aria-pressed={selectedCase?.id === item.id} className={`case-row ${selectedCase?.id === item.id ? 'selected' : ''}`} onClick={() => { setSelectedId(item.id); setDecisionDraft(null); setNotice(''); }}>
                         <div className={`case-avatar avatar-${item.initials.charCodeAt(0) % 4}`}>{item.initials}</div>
                         <div className="case-main">
                           <div className="case-meta"><strong>{item.author}</strong><span>{item.time}</span></div>
@@ -1211,7 +1217,7 @@ function ModeratorWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUser; 
                               <span className={`priority-tag ${item.appeal_status === 'RESOLVED' ? 'appeal-resolved' : 'appeal'}`}>
                                 <Scale size={11} aria-hidden="true" />
                                 {item.appeal_status === 'RESOLVED'
-                                  ? (item.appeal_outcome === 'Approved' ? 'Đã khôi phục' : 'Kháng nghị · Giữ ẩn')
+                                  ? (item.appeal_outcome === 'CancelledByBan' ? 'Kháng nghị đã đóng do chặn' : item.appeal_outcome === 'Approved' ? 'Đã khôi phục' : 'Kháng nghị · Giữ ẩn')
                                   : 'Kháng nghị chờ duyệt'}
                               </span>
                             )}
@@ -1321,12 +1327,12 @@ function ModeratorWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUser; 
                   )}
 
                   <div className="decision-box"><div className="decision-header"><div><h3>Quyết định của Moderator</h3><span>Chọn kết quả và ghi rõ lý do.</span></div><BadgeCheck size={19} /></div>
-                    {selectedCase.status === 'decided' ? <div className="decision-done"><CheckCheck size={17} /><div><strong>{decisionLabel(selectedCase.decision)}</strong>{selectedCase.decision_explanation && <p>{selectedCase.decision_explanation}</p>}</div>{!selectedCase.comment_id && <button onClick={() => { setLocalCases((previous) => previous.map((item) => item.id === selectedCase.id ? { ...item, status: 'needs-review', decision: undefined, decision_explanation: undefined } : item)); setDecisionAction(null); setDecisionExplanation(''); setNotice('Đã đưa case mẫu lại vào hàng chờ.'); }}>Mở lại case mẫu</button>}</div> : <>
+                    {selectedCase.status === 'decided' ? <div className="decision-done"><CheckCheck size={17} /><div><strong>{decisionLabel(selectedCase.decision)}</strong>{selectedCase.decision_explanation && <p>{selectedCase.decision_explanation}</p>}</div>{!selectedCase.comment_id && <button onClick={() => { setLocalCases((previous) => previous.map((item) => item.id === selectedCase.id ? { ...item, status: 'needs-review', decision: undefined, decision_explanation: undefined } : item)); setDecisionDraft(null); setNotice('Đã đưa case mẫu lại vào hàng chờ.'); }}>Mở lại case mẫu</button>}</div> : <>
                       <p className="reason-label decision-outcome-label">Chọn quyết định <span>Bắt buộc</span></p>
                       <div className="decision-actions" role="group" aria-label="Chọn quyết định của moderator">
-                        <button type="button" aria-pressed={decisionAction === 'Approved'} className={`button-outline ${decisionAction === 'Approved' ? 'selected' : ''}`} onClick={() => { setDecisionAction('Approved'); setDecisionExplanation(''); }}><ThumbsUp size={14} /> Duyệt</button>
-                        <button type="button" aria-pressed={decisionAction === 'Hidden'} className={`button-danger ${decisionAction === 'Hidden' ? 'selected' : ''}`} onClick={() => { setDecisionAction('Hidden'); setDecisionExplanation(''); }}><EyeOff size={14} /> Ẩn</button>
-                        <button type="button" aria-pressed={decisionAction === 'Needs further review'} className={`button-secondary ${decisionAction === 'Needs further review' ? 'selected' : ''}`} onClick={() => { setDecisionAction('Needs further review'); setDecisionExplanation(''); }}><Flag size={14} /> Chuyển xem xét</button>
+                        <button type="button" aria-pressed={decisionAction === 'Approved'} className={`button-outline ${decisionAction === 'Approved' ? 'selected' : ''}`} onClick={() => { setDecisionAction('Approved'); }}><ThumbsUp size={14} /> Duyệt</button>
+                        <button type="button" aria-pressed={decisionAction === 'Hidden'} className={`button-danger ${decisionAction === 'Hidden' ? 'selected' : ''}`} onClick={() => { setDecisionAction('Hidden'); }}><EyeOff size={14} /> Ẩn</button>
+                        <button type="button" aria-pressed={decisionAction === 'Needs further review'} className={`button-secondary ${decisionAction === 'Needs further review' ? 'selected' : ''}`} onClick={() => { setDecisionAction('Needs further review'); }}><Flag size={14} /> Chuyển xem xét</button>
                       </div>
                       {decisionAction && <section className="decision-suggestions" aria-label="Gợi ý giải thích">
                         <div><strong>Gợi ý giải thích</strong><small>Tham khảo nhãn model (${labelsToText(selectedModelLabels)}) và LLM (${labelsToText(selectedLlmLabels)}). Chọn mẫu phù hợp rồi chỉnh sửa nếu cần.</small></div>
@@ -1424,6 +1430,7 @@ function CaseAppealPanel({ item, currentUserId, backendOnline, onDecide }: {
   const [explanation, setExplanation] = useState('');
   const [actionPending, setActionPending] = useState<'APPROVE' | 'HIDE' | null>(null);
   const resolved = item.appeal_status === 'RESOLVED';
+  const cancelledByBan = item.appeal_outcome === 'CancelledByBan';
   const isOwnComment = Boolean(item.author_user_id && item.author_user_id === currentUserId);
 
   async function submit(action: 'APPROVE' | 'HIDE') {
@@ -1444,7 +1451,7 @@ function CaseAppealPanel({ item, currentUserId, backendOnline, onDecide }: {
         </div>
         <span className={`case-appeal-badge ${resolved ? (item.appeal_outcome === 'Approved' ? 'is-approved' : 'is-hidden') : 'is-pending'}`}>
           {resolved
-            ? (item.appeal_outcome === 'Approved' ? 'Đã khôi phục' : 'Giữ ẩn')
+            ? (cancelledByBan ? 'Đã đóng do chặn' : item.appeal_outcome === 'Approved' ? 'Đã khôi phục' : 'Giữ ẩn')
             : 'Chờ Moderator quyết định'}
         </span>
       </div>
@@ -1470,10 +1477,11 @@ function CaseAppealPanel({ item, currentUserId, backendOnline, onDecide }: {
       {resolved ? (
         <div className="case-appeal-outcome">
           <strong>
-            {item.appeal_outcome === 'Approved'
-              ? 'Kết quả: Đã khôi phục và hiển thị bình luận trở lại'
-              : 'Kết quả: Giữ nguyên trạng thái ẩn'}
-            {item.appeal_reviewer_name ? ` · ${item.appeal_reviewer_name}` : ''}
+            {cancelledByBan ? 'Kháng nghị đã đóng do Author bị chặn khỏi Page'
+              : item.appeal_outcome === 'Approved'
+                ? 'Kết quả: Đã khôi phục và hiển thị bình luận trở lại'
+                : 'Kết quả: Giữ nguyên trạng thái ẩn'}
+            {!cancelledByBan && item.appeal_reviewer_name ? ` · ${item.appeal_reviewer_name}` : ''}
           </strong>
           {item.appeal_explanation && <p>{item.appeal_explanation}</p>}
           <small>Mỗi bình luận chỉ được kháng nghị một lần.</small>

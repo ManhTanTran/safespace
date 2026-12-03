@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { AlertTriangle, Archive, Check, ChevronDown, FileText, Globe2, KeyRound, LockKeyhole, LogOut, Moon, Plus, RotateCcw, Search, ShieldCheck, Sun, Trash2, UserPlus, Users, X } from 'lucide-react';
 import { apiFetch, THEME_STORAGE_KEY, userInitials, type AuthUser } from './AuthWorkspace';
 import { PagePosts } from './PagePosts';
@@ -185,22 +185,29 @@ export function AdminWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUse
   }, [notice]);
 
   useEffect(() => {
-    if (showCreateModerator) document.getElementById('create-moderator-panel')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    if (showCreateModerator) document.getElementById('create-moderator-panel')?.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth', block: 'nearest' });
   }, [showCreateModerator]);
 
   useEffect(() => {
-    if (showAssignment) document.getElementById('moderator-assignment-panel')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    if (showAssignment) document.getElementById('moderator-assignment-panel')?.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth', block: 'nearest' });
   }, [showAssignment]);
 
+  const refreshSequence = useRef(0);
+  const appliedRefresh = useRef(0);
+
   async function refresh(quiet = false) {
+    const sequence = ++refreshSequence.current;
     if (!quiet) setLoading(true);
     try {
       const [pageResponse, accountResponse] = await Promise.all([apiFetch('/api/admin/pages'), apiFetch('/api/admin/users')]);
+      if (sequence < appliedRefresh.current) return;
       if (pageResponse.status === 401 || accountResponse.status === 401) {
         onLogout();
         return;
       }
       const [pagePayload, accountPayload] = await Promise.all([pageResponse.json(), accountResponse.json()]);
+      if (sequence < appliedRefresh.current) return;
+      appliedRefresh.current = sequence;
       if (!pageResponse.ok || !accountResponse.ok) throw new Error(pagePayload.message || accountPayload.message || 'Không tải được danh sách Moderator.');
       const loadedPages: ManagedPage[] = Array.isArray(pagePayload.items) ? pagePayload.items : [];
       const loadedAccounts: ModeratorAccount[] = Array.isArray(accountPayload.items) ? accountPayload.items : [];
@@ -212,7 +219,10 @@ export function AdminWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUse
       const loadedWebPages = activeLoadedPages.filter((page) => page.platform === 'web');
       setSelectedPostPageId((current) => loadedWebPages.some((page) => page.page_id === current) ? current : loadedWebPages[0]?.page_id ?? '');
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : 'Không kết nối được backend.');
+      if (sequence >= appliedRefresh.current) {
+        appliedRefresh.current = sequence;
+        setNotice(error instanceof Error ? error.message : 'Không kết nối được backend.');
+      }
     } finally {
       if (!quiet) setLoading(false);
     }
@@ -278,30 +288,16 @@ export function AdminWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUse
     if (!fields.length) return;
     setSavingPageId(page.page_id);
     try {
-      const pagesResponse = await apiFetch('/api/admin/pages');
-      if (!pagesResponse.ok) throw new Error('Không tải được thiết lập mới nhất của Page.');
-      const latest = ((await pagesResponse.json()).items as ManagedPage[]).find((item) => item.page_id === page.page_id);
-      if (!latest || latest.archived_at) throw new Error('Page đã bị xóa hoặc lưu trữ.');
-      if (fields.some((field) => latest[field] !== draft.base[field] && latest[field] !== draft.changes[field])) {
-        throw new Error('Thiết lập đang chỉnh đã đổi ở phiên khác. Chọn “Bỏ bản nháp” để xem giá trị mới trước khi sửa lại.');
-      }
-      const updated = { ...pageSettings(latest), ...draft.changes };
-      const { policy_text, ...settings } = updated;
-      if (fields.some((field) => field !== 'policy_text')) {
-        const response = await apiFetch(`/api/admin/pages/${encodeURIComponent(page.page_id)}/settings`, {
-          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(settings),
-        });
-        if (!response.ok) throw new Error((await response.json()).message || 'Không cập nhật được thông tin Page.');
-      }
-      if (fields.includes('policy_text')) {
-        const response = await apiFetch(`/api/admin/pages/${encodeURIComponent(page.page_id)}/policy`, {
-          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ policy_text }),
-        });
-        if (!response.ok) throw new Error((await response.json()).message || 'Không lưu được quy tắc Page.');
-      }
+      const expected = Object.fromEntries(fields.map((field) => [field, draft.base[field]]));
+      const response = await apiFetch(`/api/admin/pages/${encodeURIComponent(page.page_id)}/settings`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ changes: draft.changes, expected }),
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(payload.message || 'Không cập nhật được thông tin Page.');
       clearPageDraft(page.page_id);
-      setNotice(`Đã cập nhật Page “${updated.name}”.`);
-      setExpandedPageId(null);
+      setNotice(`Đã cập nhật Page “${payload.page?.name ?? page.name}”.`);
+      setExpandedPageId((current) => current === page.page_id ? null : current);
     } catch (error) {
       setNotice(error instanceof Error ? error.message : 'Không cập nhật được Page.');
     } finally {

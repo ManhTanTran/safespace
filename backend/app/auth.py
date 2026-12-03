@@ -38,6 +38,10 @@ DEFAULT_MODERATOR_TEMP_PASSWORD = "123456"
 USERNAME_PATTERN = re.compile(r"^[a-zA-Z0-9._-]{3,32}$")
 
 
+class PageSettingsConflict(ValueError):
+    pass
+
+
 class PageArchivedError(ValueError):
     """Raised when an archived Page receives a new membership or write action."""
 
@@ -484,8 +488,7 @@ class AuthStore:
                     """
                     UPDATE moderation_appeals
                     SET status = 'RESOLVED',
-                        assigned_to = ?,
-                        outcome = 'Hidden',
+                        outcome = 'CancelledByBan',
                         explanation = ?,
                         updated_at = ?
                     WHERE status != 'RESOLVED'
@@ -493,7 +496,7 @@ class AuthStore:
                           SELECT comment_id FROM comments WHERE page_id = ? AND author_user_id = ?
                       )
                     """,
-                    (moderator_id, clean_reason, now, page_id, user_id),
+                    (clean_reason, now, page_id, user_id),
                 )
             for case in cases:
                 already_hidden = (
@@ -602,33 +605,46 @@ class AuthStore:
             conn.execute("UPDATE pages SET policy_text = ? WHERE page_id = ?", (clean_policy, page_id))
         return True
 
-    def update_page_settings(self, *, page_id: str, name: str, external_id: str, access_mode: str) -> bool:
-        clean_name = " ".join((name or "").split())
-        clean_external_id = (external_id or "").strip()
-        if not 2 <= len(clean_name) <= 100:
-            raise ValueError("Tên Page cần có từ 2 đến 100 ký tự.")
-        if access_mode not in {"open", "locked"}:
-            raise ValueError("Quyền truy cập Page không hợp lệ.")
+    def update_page_settings(self, *, page_id: str, changes: dict[str, str],
+                             expected: dict[str, str] | None = None) -> bool:
+        fields = {"name", "external_id", "access_mode", "policy_text"}
+        if not changes or not changes.keys() <= fields or any(not isinstance(value, str) for value in changes.values()):
+            raise ValueError("Thiết lập Page không hợp lệ.")
+        if expected is not None and (expected.keys() != changes.keys()
+                                     or any(not isinstance(value, str) for value in expected.values())):
+            raise ValueError("Thiếu giá trị gốc của thiết lập cần sửa.")
         with self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
-            page = conn.execute("SELECT platform, archived_at FROM pages WHERE page_id = ?", (page_id,)).fetchone()
+            page = conn.execute("SELECT * FROM pages WHERE page_id = ?", (page_id,)).fetchone()
             if page is None:
                 return False
             if page["archived_at"] is not None:
                 raise PageArchivedError("Page đã lưu trữ, cần khôi phục trước khi chỉnh sửa thiết lập.")
-            if page["platform"] == "youtube":
-                clean_external_id = _youtube_video_id(clean_external_id)
-                if not clean_external_id:
+            if expected is not None and any(page[field] not in (value, changes[field]) for field, value in expected.items()):
+                raise PageSettingsConflict("Thiết lập đang chỉnh đã đổi ở phiên khác. Chọn “Bỏ bản nháp” để xem giá trị mới trước khi sửa lại.")
+            name = " ".join(changes.get("name", page["name"]).split())
+            external_id = changes.get("external_id", page["external_id"]).strip()
+            access_mode = changes.get("access_mode", page["access_mode"])
+            policy_text = changes.get("policy_text", page["policy_text"]).strip()
+            if not 2 <= len(name) <= 100:
+                raise ValueError("Tên Page cần có từ 2 đến 100 ký tự.")
+            if access_mode not in {"open", "locked"}:
+                raise ValueError("Quyền truy cập Page không hợp lệ.")
+            if len(policy_text) > 10000:
+                raise ValueError("Chính sách Page tối đa 10.000 ký tự.")
+            if page["platform"] == "youtube" and "external_id" in changes:
+                external_id = _youtube_video_id(external_id)
+                if not external_id:
                     raise ValueError("Page YouTube cần có URL hoặc video ID.")
                 duplicate = conn.execute(
                     "SELECT 1 FROM pages WHERE platform = 'youtube' AND external_id = ? AND page_id != ?",
-                    (clean_external_id, page_id),
+                    (external_id, page_id),
                 ).fetchone()
                 if duplicate:
                     raise ValueError("Nguồn YouTube này đã được gắn với một Page khác.")
             conn.execute(
-                "UPDATE pages SET name = ?, external_id = ?, access_mode = ? WHERE page_id = ?",
-                (clean_name, clean_external_id[:300], access_mode, page_id),
+                "UPDATE pages SET name = ?, external_id = ?, access_mode = ?, policy_text = ? WHERE page_id = ?",
+                (name, external_id[:300], access_mode, policy_text, page_id),
             )
         return True
 
