@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type InputHTMLAttributes, type ReactNode } from 'react';
 import { ArrowLeft, Check, ChevronDown, Clock3, Eye, EyeOff, FileText, Globe, LockKeyhole, LogOut, MessageCircle, MessagesSquare, RefreshCw, Send, ShieldCheck, Sun, Moon } from 'lucide-react';
+import { AppealProgress } from './AppealProgress';
 import { postDisplayTitle, postPreviewText, type PagePost } from './PagePosts';
 
 const configuredBackendUrl = (import.meta.env.VITE_BACKEND_URL ?? '').replace(/\/+$/, '');
@@ -927,7 +928,7 @@ function AuthorCommentCard({ comment, onUpdated, onOpenPost }: { comment: Author
       <div className={`author-status status-${comment.status_key.toLowerCase()}`}><i />{comment.bucket === 'pending' ? 'Đang xem xét' : comment.status_key === 'HIDDEN' ? 'Bình luận đã bị ẩn' : 'Đã hiển thị'}</div>
       {comment.moderator_decision && <div className="author-moderator-result"><strong>Quyết định moderator: {comment.status_label}</strong>{comment.decision_explanation && !(comment.appeal_status === 'RESOLVED' && comment.appeal_explanation === comment.decision_explanation) && <p>{comment.decision_explanation}</p>}</div>}
       {comment.appeal_status && (
-        <div className="author-appeal-status">
+        <div className="author-appeal-status" role="status">
           <strong>
             {comment.appeal_status === 'RESOLVED'
               ? (comment.appeal_outcome === 'CancelledByBan' ? 'Kháng nghị đã đóng do bạn bị chặn khỏi Page'
@@ -936,13 +937,14 @@ function AuthorCommentCard({ comment, onUpdated, onOpenPost }: { comment: Author
                 ? 'Đã gửi kháng nghị · đang chờ Admin phân công'
                 : 'Đã phân công Moderator xem lại'}
           </strong>
+          <AppealProgress status={comment.appeal_status} closed={comment.appeal_outcome === 'CancelledByBan'} />
           {comment.appeal_status === 'RESOLVED' && comment.appeal_explanation && <p>{comment.appeal_explanation}</p>}
         </div>
       )}
       {comment.status_key === 'HIDDEN' && comment.moderator_decision && !comment.appeal_id && (
         <div className="author-appeal-actions">
           {appealOpen ? (
-            <form onSubmit={(event) => void submitAppeal(event)}>
+            <form className="workspace-reveal" aria-busy={appealSubmitting} onSubmit={(event) => void submitAppeal(event)}>
               <label htmlFor={`appeal-${comment.comment_id}`}>Vì sao bạn muốn kháng nghị quyết định này? (Mỗi bình luận chỉ được kháng nghị 1 lần)</label>
               <textarea id={`appeal-${comment.comment_id}`} value={appealReason} onChange={(event) => setAppealReason(event.target.value)} maxLength={2000} required placeholder="Nêu ngắn gọn ngữ cảnh hoặc lý do bạn cho rằng bình luận nên được khôi phục…" />
               <div><button type="button" onClick={() => setAppealOpen(false)}>Hủy</button><button type="submit" disabled={appealSubmitting || !appealReason.trim()}>{appealSubmitting ? 'Đang gửi…' : 'Gửi kháng nghị'}</button></div>
