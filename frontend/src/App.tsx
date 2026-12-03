@@ -40,6 +40,7 @@ import {
 } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { apiFetch, AuthScreen, AuthShell, AuthorWorkspace, BACKEND_URL, ForcedPasswordChange, THEME_STORAGE_KEY, userInitials, type AuthUser } from './AuthWorkspace';
+import { AppealProgress } from './AppealProgress';
 import { AdminWorkspace } from './AdminWorkspace';
 import { useWorkspaceTransition } from './useWorkspaceTransition';
 import { PipelineDemoPage } from './PipelineDemo';
@@ -1446,19 +1447,19 @@ function CaseAppealPanel({ item, currentUserId, backendOnline, onDecide }: {
     <section className="case-appeal-panel" aria-label="Kháng nghị từ Author">
       <div className="case-appeal-header">
         <div>
-          <span className="case-appeal-eyebrow"><Scale size={13} aria-hidden="true" /> KHÁNG NGHỊ TỪ AUTHOR</span>
-          <h3>{resolved ? 'Đã xử lý kháng nghị' : 'Xem xét khôi phục bình luận'}</h3>
+          <h3><Scale size={17} aria-hidden="true" /> Kháng nghị của Author</h3>
+          {item.appeal_created_at && <time className="case-appeal-time" dateTime={item.appeal_created_at}>Gửi lúc {new Date(item.appeal_created_at).toLocaleString('vi-VN')}</time>}
         </div>
         <span className={`case-appeal-badge ${resolved ? (item.appeal_outcome === 'Approved' ? 'is-approved' : 'is-hidden') : 'is-pending'}`}>
           {resolved
             ? (cancelledByBan ? 'Đã đóng do chặn' : item.appeal_outcome === 'Approved' ? 'Đã khôi phục' : 'Giữ ẩn')
-            : 'Chờ Moderator quyết định'}
+            : item.appeal_status === 'PENDING_ASSIGNMENT' ? 'Chờ phân công' : 'Đã phân công'}
         </span>
       </div>
 
-      {item.appeal_created_at && (
-        <p className="case-appeal-time">Gửi lúc {new Date(item.appeal_created_at).toLocaleString('vi-VN')}</p>
-      )}
+      {item.appeal_status && <AppealProgress status={item.appeal_status} closed={cancelledByBan} />}
+
+      <div className="case-appeal-context">
 
       {item.appeal_reason && (
         <div className="moderator-appeal-reason">
@@ -1474,8 +1475,9 @@ function CaseAppealPanel({ item, currentUserId, backendOnline, onDecide }: {
         </div>
       )}
 
+      </div>
       {resolved ? (
-        <div className="case-appeal-outcome">
+        <div className="case-appeal-outcome workspace-reveal" role="status">
           <strong>
             {cancelledByBan ? 'Kháng nghị đã đóng do Author bị chặn khỏi Page'
               : item.appeal_outcome === 'Approved'
@@ -1493,7 +1495,7 @@ function CaseAppealPanel({ item, currentUserId, backendOnline, onDecide }: {
       ) : isOwnComment ? (
         <p className="case-appeal-self-note">Bạn là tác giả bình luận này nên không thể tự xử lý kháng nghị.</p>
       ) : (
-        <div className="case-appeal-form">
+        <div className="case-appeal-form" aria-busy={actionPending !== null}>
           <label htmlFor={`case-appeal-reason-${item.appeal_id}`}>
             Lý do quyết định kháng nghị <span>Bắt buộc · {explanation.trim().length}/2.000</span>
           </label>
@@ -1502,7 +1504,8 @@ function CaseAppealPanel({ item, currentUserId, backendOnline, onDecide }: {
             value={explanation}
             onChange={(event) => setExplanation(event.target.value.slice(0, 2000))}
             maxLength={2000}
-            rows={2}
+            rows={3}
+            readOnly={actionPending !== null}
             placeholder="Nêu căn cứ bạn chọn khôi phục bình luận hoặc giữ nguyên trạng thái ẩn…"
           />
           <div className="moderator-appeal-actions">

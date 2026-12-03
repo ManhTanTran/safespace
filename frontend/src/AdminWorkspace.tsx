@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { AlertTriangle, Archive, Check, ChevronDown, FileText, Globe2, KeyRound, LockKeyhole, LogOut, Moon, Plus, RotateCcw, Search, ShieldCheck, Sun, Trash2, UserPlus, Users, X } from 'lucide-react';
+import { AlertTriangle, Archive, Check, ChevronDown, FileText, Globe2, KeyRound, LockKeyhole, LogOut, Moon, Plus, RotateCcw, Scale, Search, ShieldCheck, Sun, Trash2, UserPlus, Users, X } from 'lucide-react';
 import { apiFetch, THEME_STORAGE_KEY, userInitials, type AuthUser } from './AuthWorkspace';
 import { PagePosts } from './PagePosts';
 import { useWorkspaceTransition } from './useWorkspaceTransition';
@@ -78,62 +78,71 @@ function moderatorState(account: ModeratorAccount): { label: string; className: 
 }
 
 function PageReviewActions({ page, refresh }: { page: ManagedPage; refresh: () => Promise<void> }) {
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState('');
+  const [pendingAction, setPendingAction] = useState('');
+  const [feedback, setFeedback] = useState<{ text: string; error?: boolean }>();
   const requests = page.requests ?? [];
   const appeals = page.appeals ?? [];
-  if (page.archived_at || (!requests.length && !appeals.length && !message)) return null;
+  if (page.archived_at || (!requests.length && !appeals.length && !feedback)) return null;
 
   async function submit(path: string, body: Record<string, string>, success: string) {
-    if (busy) return;
-    setBusy(true);
-    setMessage('');
+    if (pendingAction) return;
+    setPendingAction(path + (body.decision ?? ''));
+    setFeedback(undefined);
     try {
       const response = await apiFetch(`/api/admin/pages/${encodeURIComponent(page.page_id)}/${path}`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
       });
       if (!response.ok) throw new Error((await response.json()).message || 'Chưa lưu được thay đổi.');
-      setMessage(success);
+      setFeedback({ text: success });
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : 'Không kết nối được backend.');
+      setFeedback({ text: error instanceof Error ? error.message : 'Không kết nối được backend.', error: true });
     } finally {
       await refresh();
-      setBusy(false);
+      setPendingAction('');
     }
   }
 
   return <div className="page-review-actions">
-    {requests.length > 0 && <section><h3>Yêu cầu tham gia ({requests.length})</h3>
+    {requests.length > 0 && <section className="page-review-section"><h3><UserPlus size={16} aria-hidden="true" /> Yêu cầu tham gia <span>{requests.length}</span></h3>
       {requests.map(request => <div className="page-review-row" key={request.request_id}>
         <div><strong>{request.display_name}</strong><small>{request.email}</small></div>
         <div className="page-review-buttons">{(['approve', 'reject'] as const).map(decision =>
-          <button key={decision} type="button" disabled={busy} className="moderator-admin-secondary"
-            onClick={() => void submit(`requests/${encodeURIComponent(request.request_id)}`, { decision }, 'Đã xử lý yêu cầu tham gia.')}>
-            {decision === 'approve' ? 'Chấp thuận' : 'Từ chối'}
+          <button key={decision} type="button" disabled={Boolean(pendingAction)} className={`moderator-admin-secondary ${decision === 'approve' ? 'page-review-confirm' : ''}`}
+            onClick={() => void submit(`requests/${encodeURIComponent(request.request_id)}`, { decision }, decision === 'approve' ? 'Đã chấp thuận yêu cầu tham gia.' : 'Đã từ chối yêu cầu tham gia.')}>
+            {pendingAction === `requests/${encodeURIComponent(request.request_id)}${decision}` ? 'Đang lưu…' : decision === 'approve' ? 'Chấp thuận' : 'Từ chối'}
           </button>)}</div>
       </div>)}</section>}
-    {appeals.length > 0 && <section><h3>Kháng nghị ({appeals.length})</h3>{appeals.map(appeal => {
+    {appeals.length > 0 && <section className="page-review-section"><h3><Scale size={16} aria-hidden="true" /> Kháng nghị <span>{appeals.length}</span></h3>{appeals.map(appeal => {
       const reviewers = page.members?.filter(member => member.role === 'moderator' && member.status === 'active'
         && member.user_id && member.user_id !== appeal.author_user_id && member.user_id !== appeal.original_actor_id) ?? [];
-      return <div className="page-review-row" key={appeal.appeal_id}>
-        <div><strong>{appeal.comment_author}</strong><p>{appeal.body}</p><small>Lý do kháng nghị: {appeal.appeal_reason}</small></div>
-        {appeal.status === 'ASSIGNED' ? <span>Đã giao cho {appeal.assigned_name}</span>
-          : reviewers.length === 0 ? <span>Cần thêm một Moderator độc lập cho Page để xem lại.</span>
+      const assigned = appeal.status === 'ASSIGNED';
+      return <div className="page-review-row page-review-appeal" key={appeal.appeal_id}>
+        <div className="page-review-copy">
+          <div className="page-review-author"><strong>{appeal.comment_author}</strong><span className={`case-appeal-badge ${assigned ? 'is-approved' : 'is-pending'}`}>{assigned ? 'Đã phân công' : 'Chờ phân công'}</span></div>
+          <details><summary>Xem bình luận gốc</summary><p>{appeal.body}</p></details>
+          <p className="page-review-reason"><strong>Lý do kháng nghị</strong><span>{appeal.appeal_reason}</span></p>
+        </div>
+        {assigned ? <span className="page-review-assigned" role="status"><Check size={15} aria-hidden="true" /><span>Đã giao cho {appeal.assigned_name || 'Moderator'}</span></span>
+          : reviewers.length === 0 ? <p className="case-appeal-self-note">Cần thêm một Moderator độc lập cho Page để xem lại.</p>
           : <form className="page-review-buttons" onSubmit={event => {
             event.preventDefault();
             const reviewer = String(new FormData(event.currentTarget).get('moderator_id') || '');
             if (reviewers.some(member => member.user_id === reviewer)) void submit(`appeals/${encodeURIComponent(appeal.appeal_id)}/assign`,
               { moderator_id: reviewer }, 'Đã phân công xem lại kháng nghị.');
           }}>
-            <select name="moderator_id" aria-label={`Moderator xem lại kháng nghị của ${appeal.comment_author}`} defaultValue="" required disabled={busy}>
+            <select name="moderator_id" aria-label={`Moderator xem lại kháng nghị của ${appeal.comment_author}`} defaultValue="" required disabled={Boolean(pendingAction)}>
               <option value="">Chọn Moderator xem lại…</option>
               {reviewers.map(member => <option key={member.user_id} value={member.user_id}>{member.display_name}</option>)}
             </select>
-            <button className="moderator-admin-secondary" disabled={busy}>Phân công</button>
+            <button className="moderator-admin-secondary page-review-confirm" disabled={Boolean(pendingAction)}>
+              {pendingAction === `appeals/${encodeURIComponent(appeal.appeal_id)}/assign` ? 'Đang phân công…' : 'Phân công'}
+            </button>
           </form>}
       </div>;
     })}</section>}
-    {message && <p role="status">{message}</p>}
+    {feedback && <p className={`page-review-feedback workspace-reveal${feedback.error ? ' is-error' : ''}`} role={feedback.error ? 'alert' : 'status'}>
+      {feedback.error ? <AlertTriangle size={16} aria-hidden="true" /> : <Check size={16} aria-hidden="true" />}{feedback.text}
+    </p>}
   </div>;
 }
 
