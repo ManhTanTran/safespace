@@ -226,6 +226,12 @@ class SafeSpaceStore:
                 conn.execute("ALTER TABLE moderation_decisions ADD COLUMN explanation TEXT NOT NULL DEFAULT ''")
             if "appeal_id" not in decision_columns:
                 conn.execute("ALTER TABLE moderation_decisions ADD COLUMN appeal_id TEXT")
+            try:
+                conn.execute(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS idx_moderation_appeals_comment_id ON moderation_appeals(comment_id)"
+                )
+            except sqlite3.IntegrityError:
+                pass
 
     def _recover_interrupted_analyses(self) -> None:
         """Return jobs claimed by a previous, interrupted server process to the queue."""
@@ -1089,7 +1095,8 @@ class SafeSpaceStore:
                     pp.title AS post_title, pp.body AS post_body,
                     (SELECT a.appeal_id FROM moderation_appeals a WHERE a.comment_id = c.comment_id ORDER BY a.created_at DESC LIMIT 1) AS appeal_id,
                     (SELECT a.status FROM moderation_appeals a WHERE a.comment_id = c.comment_id ORDER BY a.created_at DESC LIMIT 1) AS appeal_status,
-                    (SELECT a.outcome FROM moderation_appeals a WHERE a.comment_id = c.comment_id ORDER BY a.created_at DESC LIMIT 1) AS appeal_outcome
+                    (SELECT a.outcome FROM moderation_appeals a WHERE a.comment_id = c.comment_id ORDER BY a.created_at DESC LIMIT 1) AS appeal_outcome,
+                    (SELECT a.explanation FROM moderation_appeals a WHERE a.comment_id = c.comment_id ORDER BY a.created_at DESC LIMIT 1) AS appeal_explanation
                 FROM comments c
                 LEFT JOIN moderation_cases mc ON mc.comment_id = c.comment_id
                 LEFT JOIN page_posts pp ON pp.post_id = c.post_id
@@ -1155,6 +1162,7 @@ class SafeSpaceStore:
                     "appeal_id": row["appeal_id"],
                     "appeal_status": row["appeal_status"],
                     "appeal_outcome": row["appeal_outcome"],
+                    "appeal_explanation": row["appeal_explanation"],
                     "status_key": status_key,
                     "status_label": status_label,
                     "bucket": bucket,
@@ -1298,9 +1306,10 @@ class SafeSpaceStore:
             return 422, {"code": "APPEAL_REASON_TOO_LONG", "message": "Lý do kháng nghị tối đa 2.000 ký tự."}
         now = _utc_now()
         with self._lock, self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
             comment = conn.execute(
                 """
-                SELECT c.page_id, c.author_user_id, mc.case_id, mc.review_status
+                SELECT c.page_id, c.author_user_id, c.content_status, mc.case_id, mc.review_status, mc.decision
                 FROM comments c LEFT JOIN moderation_cases mc ON mc.comment_id = c.comment_id
                 WHERE c.comment_id = ?
                 """, (comment_id,)
@@ -1317,10 +1326,28 @@ class SafeSpaceStore:
                 ).fetchone()
                 if page is not None and page["archived_at"] is not None:
                     return 409, {"code": "PAGE_ARCHIVED", "message": "Page đã lưu trữ, hiện không nhận kháng nghị mới."}
+            bans_table = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'page_bans'"
+            ).fetchone()
+            if bans_table is not None:
+                banned = conn.execute(
+                    "SELECT 1 FROM page_bans WHERE page_id = ? AND user_id = ? LIMIT 1",
+                    (comment["page_id"], author_user_id),
+                ).fetchone()
+                if banned is not None:
+                    return 403, {"code": "PAGE_BANNED", "message": "Bạn đã bị chặn khỏi Page này nên không thể gửi kháng nghị."}
             if comment["author_user_id"] != author_user_id:
                 return 403, {"code": "NOT_COMMENT_AUTHOR", "message": "Chỉ tác giả của bình luận mới được gửi kháng nghị."}
             if not comment["case_id"] or comment["review_status"] != "RESOLVED":
                 return 409, {"code": "NO_FINAL_DECISION", "message": "Bình luận chưa có quyết định cuối cùng để kháng nghị."}
+            if comment["content_status"] != "HIDDEN" and comment["decision"] not in {"Hidden", "HIDE"}:
+                return 409, {"code": "COMMENT_NOT_HIDDEN", "message": "Chỉ có thể kháng nghị bình luận đã bị ẩn."}
+            existing_appeal = conn.execute(
+                "SELECT 1 FROM moderation_appeals WHERE comment_id = ? LIMIT 1",
+                (comment_id,),
+            ).fetchone()
+            if existing_appeal is not None:
+                return 409, {"code": "APPEAL_ALREADY_SUBMITTED", "message": "Mỗi bình luận chỉ được kháng nghị một lần."}
             decision = conn.execute(
                 "SELECT decision_id, actor_id, action FROM moderation_decisions WHERE case_id = ? ORDER BY created_at DESC LIMIT 1",
                 (comment["case_id"],),
@@ -1340,8 +1367,12 @@ class SafeSpaceStore:
                      decision["actor_id"], clean_reason, now, now),
                 )
             except sqlite3.IntegrityError:
-                return 409, {"code": "APPEAL_ALREADY_SUBMITTED", "message": "Bạn đã gửi kháng nghị cho quyết định này rồi."}
-        return 201, {"appeal_id": appeal_id, "status": "PENDING_ASSIGNMENT", "message": "Đã gửi kháng nghị. Community Admin sẽ phân công moderator khác xem xét."}
+                return 409, {"code": "APPEAL_ALREADY_SUBMITTED", "message": "Mỗi bình luận chỉ được kháng nghị một lần."}
+        return 201, {
+            "appeal_id": appeal_id,
+            "status": "PENDING_ASSIGNMENT",
+            "message": "Đã gửi kháng nghị. Các Moderator của Page sẽ xem xét và quyết định có khôi phục bình luận hay không.",
+        }
 
     def list_page_appeals(self, page_id: str) -> list[dict[str, Any]]:
         with self._lock, self._connect() as conn:
@@ -1381,17 +1412,20 @@ class SafeSpaceStore:
         return 200, {"appeal_id": appeal_id, "status": "ASSIGNED", "assigned_to": moderator_id}
 
     def list_assigned_appeals(self, *, page_id: str, moderator_id: str) -> list[dict[str, Any]]:
+        """List all unresolved appeals on one Page visible to its Moderators."""
         with self._lock, self._connect() as conn:
             rows = conn.execute(
                 """
                 SELECT a.appeal_id, a.case_id, a.comment_id, a.reason AS appeal_reason, a.created_at,
-                       c.video_id, c.author AS comment_author, c.body, mc.decision AS original_decision,
+                       a.status, a.author_user_id, c.video_id, c.author AS comment_author, c.body,
+                       original.action AS original_decision,
                        original.explanation AS original_explanation
                 FROM moderation_appeals a JOIN comments c ON c.comment_id = a.comment_id
                 JOIN moderation_cases mc ON mc.case_id = a.case_id
                 JOIN moderation_decisions original ON original.decision_id = a.decision_id
-                WHERE c.page_id = ? AND a.assigned_to = ? AND a.status = 'ASSIGNED'
-                ORDER BY a.created_at
+                WHERE c.page_id = ? AND a.status IN ('PENDING_ASSIGNMENT', 'ASSIGNED')
+                  AND a.author_user_id != ?
+                ORDER BY a.created_at DESC
                 """, (page_id, moderator_id)
             ).fetchall()
         return [dict(row) for row in rows]
@@ -1399,27 +1433,55 @@ class SafeSpaceStore:
     def resolve_appeal(self, *, appeal_id: str, actor_id: str, action: str, explanation: str) -> tuple[int, dict[str, Any]]:
         action_map = {"APPROVE": ("Approved", "PUBLISHED"), "HIDE": ("Hidden", "HIDDEN")}
         if action not in action_map:
-            return 422, {"code": "INVALID_APPEAL_ACTION", "message": "Chọn Approve hoặc Hide khi xem lại kháng nghị."}
+            return 422, {"code": "INVALID_APPEAL_ACTION", "message": "Chọn Khôi phục (APPROVE) hoặc Giữ ẩn (HIDE) khi xử lý kháng nghị."}
         clean_explanation = (explanation or "").strip()
         if not clean_explanation:
-            return 422, {"code": "MISSING_EXPLANATION", "message": "Hãy ghi lý do cho kết quả xem lại."}
+            return 422, {"code": "MISSING_EXPLANATION", "message": "Hãy ghi lý do cho quyết định xử lý kháng nghị."}
         if len(clean_explanation) > 2000:
             return 422, {"code": "EXPLANATION_TOO_LONG", "message": "Giải thích tối đa 2.000 ký tự."}
         now = _utc_now()
         decision, visibility = action_map[action]
         with self._lock, self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
             appeal = conn.execute(
-                "SELECT * FROM moderation_appeals WHERE appeal_id = ? AND status = 'ASSIGNED' AND assigned_to = ?",
-                (appeal_id, actor_id),
+                """
+                SELECT a.*, c.page_id
+                FROM moderation_appeals a
+                JOIN comments c ON c.comment_id = a.comment_id
+                WHERE a.appeal_id = ?
+                """,
+                (appeal_id,),
             ).fetchone()
             if appeal is None:
-                return 404, {"code": "APPEAL_NOT_ASSIGNED", "message": "Kháng nghị này chưa được giao cho bạn hoặc đã được xử lý."}
-            if actor_id in {appeal["author_user_id"], appeal["original_actor_id"]}:
-                return 403, {"code": "APPEAL_REVIEWER_NOT_INDEPENDENT", "message": "Bạn không thể xem lại quyết định của chính mình hoặc comment của mình."}
+                return 404, {"code": "APPEAL_NOT_FOUND", "message": "Không tìm thấy kháng nghị này."}
+            pages_table = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'pages'"
+            ).fetchone()
+            if pages_table is not None:
+                page = conn.execute(
+                    "SELECT archived_at FROM pages WHERE page_id = ?",
+                    (appeal["page_id"],),
+                ).fetchone()
+                if page is not None and page["archived_at"] is not None:
+                    return 409, {"code": "PAGE_ARCHIVED", "message": "Page đã lưu trữ, cần khôi phục trước khi xử lý kháng nghị."}
+            if appeal["status"] == "RESOLVED":
+                return 409, {"code": "APPEAL_ALREADY_RESOLVED", "message": "Kháng nghị này đã được một Moderator khác xử lý."}
+            if actor_id == str(appeal["author_user_id"]):
+                return 403, {"code": "SELF_REVIEW_FORBIDDEN", "message": "Bạn không thể tự xử lý kháng nghị cho bình luận của chính mình."}
             case = conn.execute("SELECT row_version FROM moderation_cases WHERE case_id = ?", (appeal["case_id"],)).fetchone()
             if case is None:
                 return 404, {"code": "CASE_NOT_FOUND", "message": "Không tìm thấy case gốc."}
             new_version = int(case["row_version"]) + 1
+            updated = conn.execute(
+                """
+                UPDATE moderation_appeals
+                SET status = 'RESOLVED', assigned_to = ?, outcome = ?, explanation = ?, updated_at = ?
+                WHERE appeal_id = ? AND status != 'RESOLVED'
+                """,
+                (actor_id, decision, clean_explanation, now, appeal_id),
+            )
+            if not updated.rowcount:
+                return 409, {"code": "APPEAL_ALREADY_RESOLVED", "message": "Kháng nghị này đã được một Moderator khác xử lý."}
             conn.execute(
                 "UPDATE moderation_cases SET decision = ?, review_status = 'RESOLVED', ui_status = 'decided', reason = 'Appeal review', decision_explanation = ?, row_version = ?, updated_at = ? WHERE case_id = ?",
                 (decision, clean_explanation, new_version, now, appeal["case_id"]),
@@ -1432,11 +1494,7 @@ class SafeSpaceStore:
                 "INSERT INTO moderation_decisions (decision_id, case_id, action, reason, explanation, actor_id, appeal_id, created_at) VALUES (?, ?, ?, 'Appeal review', ?, ?, ?, ?)",
                 (f"dec-{uuid.uuid4().hex[:10]}", appeal["case_id"], decision, clean_explanation, actor_id, appeal_id, now),
             )
-            conn.execute(
-                "UPDATE moderation_appeals SET status = 'RESOLVED', outcome = ?, explanation = ?, updated_at = ? WHERE appeal_id = ?",
-                (decision, clean_explanation, now, appeal_id),
-            )
-        return 200, {"appeal_id": appeal_id, "outcome": decision, "row_version": new_version}
+        return 200, {"appeal_id": appeal_id, "outcome": decision, "content_status": visibility, "row_version": new_version}
 
     def clear_all_comment_data(self) -> tuple[bool, dict[str, int]]:
         """Clear local test records only when model and LLM workers are idle."""
@@ -1461,7 +1519,7 @@ class SafeSpaceStore:
         return True, counts
 
     def count_open_cases_by_page(self, page_ids: list[str]) -> dict[str, int]:
-        """Count moderation cases still awaiting a human decision for assigned Pages."""
+        """Count moderation cases or unresolved appeals still awaiting a human decision."""
         if not page_ids:
             return {}
         placeholders = ",".join("?" for _ in page_ids)
@@ -1471,7 +1529,13 @@ class SafeSpaceStore:
                 SELECT c.page_id, COUNT(*) AS open_cases
                 FROM moderation_cases mc
                 JOIN comments c ON c.comment_id = mc.comment_id
-                WHERE mc.ui_status = 'needs-review'
+                WHERE (
+                    mc.ui_status = 'needs-review'
+                    OR EXISTS (
+                        SELECT 1 FROM moderation_appeals ma
+                        WHERE ma.comment_id = c.comment_id AND ma.status != 'RESOLVED'
+                    )
+                )
                   AND c.page_id IN ({placeholders})
                 GROUP BY c.page_id
                 """,
@@ -1482,7 +1546,11 @@ class SafeSpaceStore:
     def list_queue_cases(self, order: str = "priority", page_ids: list[str] | None = None) -> list[dict[str, Any]]:
         order_by = {
             "priority": """
-                CASE WHEN mc.ui_status = 'needs-review' THEN 0 ELSE 1 END,
+                CASE
+                    WHEN mc.ui_status = 'needs-review' OR (ma.appeal_id IS NOT NULL AND ma.status != 'RESOLVED') THEN 0
+                    ELSE 1
+                END,
+                CASE WHEN ma.appeal_id IS NOT NULL AND ma.status != 'RESOLVED' THEN 0 ELSE 1 END,
                 CASE WHEN mc.priority = 'High' THEN 0 ELSE 1 END,
                 c.created_at DESC
             """,
@@ -1506,6 +1574,20 @@ class SafeSpaceStore:
             page_clause = f"WHERE c.page_id IN ({','.join('?' for _ in page_ids)})"
             params = tuple(page_ids)
         with self._lock, self._connect() as conn:
+            has_auth_users = (
+                conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'auth_users'").fetchone()
+                is not None
+            )
+            reviewer_select = (
+                "appeal_reviewer.display_name AS appeal_reviewer_name"
+                if has_auth_users
+                else "NULL AS appeal_reviewer_name"
+            )
+            reviewer_join = (
+                "LEFT JOIN auth_users appeal_reviewer ON appeal_reviewer.user_id = ma.assigned_to"
+                if has_auth_users
+                else ""
+            )
             rows = conn.execute(
                 f"""
                 SELECT
@@ -1544,10 +1626,29 @@ class SafeSpaceStore:
                     c.llm_moderator_checks_json,
                     c.llm_cost_usd,
                     c.llm_error_code,
-                    c.created_at
+                    c.created_at,
+                    ma.appeal_id,
+                    ma.status AS appeal_status,
+                    ma.reason AS appeal_reason,
+                    ma.outcome AS appeal_outcome,
+                    ma.explanation AS appeal_explanation,
+                    ma.created_at AS appeal_created_at,
+                    ma.updated_at AS appeal_updated_at,
+                    orig_dec.action AS appeal_original_decision,
+                    orig_dec.explanation AS appeal_original_explanation,
+                    {reviewer_select}
                 FROM moderation_cases mc
                 JOIN comments c ON c.comment_id = mc.comment_id
                 LEFT JOIN page_posts pp ON pp.post_id = c.post_id
+                LEFT JOIN moderation_appeals ma ON ma.appeal_id = (
+                    SELECT a2.appeal_id
+                    FROM moderation_appeals a2
+                    WHERE a2.comment_id = c.comment_id
+                    ORDER BY a2.created_at DESC
+                    LIMIT 1
+                )
+                LEFT JOIN moderation_decisions orig_dec ON orig_dec.decision_id = ma.decision_id
+                {reviewer_join}
                 {page_clause}
                 ORDER BY {order_by}
                 """, params
@@ -1603,6 +1704,16 @@ class SafeSpaceStore:
                     "decision": r["decision"],
                     "row_version": r["row_version"],
                     "created_at": r["created_at"],
+                    "appeal_id": r["appeal_id"],
+                    "appeal_status": r["appeal_status"],
+                    "appeal_reason": r["appeal_reason"],
+                    "appeal_outcome": r["appeal_outcome"],
+                    "appeal_explanation": r["appeal_explanation"],
+                    "appeal_created_at": r["appeal_created_at"],
+                    "appeal_updated_at": r["appeal_updated_at"],
+                    "appeal_original_decision": r["appeal_original_decision"],
+                    "appeal_original_explanation": r["appeal_original_explanation"],
+                    "appeal_reviewer_name": r["appeal_reviewer_name"],
                 }
             )
         return items

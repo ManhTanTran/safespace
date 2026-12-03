@@ -346,3 +346,42 @@ html[data-theme] .ops-workspace.ops-workspace .author-sidebar .author-page-nav >
 .moderator-shell.sidebar-collapsed .sidebar-bottom { width: 100%; }
 .moderator-shell.sidebar-collapsed .profile-row { width: 100%; flex-direction: column; justify-content: center; gap: 8px; margin-top: auto; padding: 10px 0 0; }
 .moderator-shell.sidebar-collapsed .workspace-account-logout { width: 34px; height: 34px; flex: 0 0 34px; justify-content: center; padding: 0; }
+
+/* In-queue Moderator appeal review & filter badges. */
+.moderator-shell .filter-tabs button span.appeal-count { background: #3b2d18; color: #f6c978; }
+html[data-theme='light'] .moderator-shell .filter-tabs button span.appeal-count { background: #fef3c7; color: #92400e; }
+.moderator-shell .case-tags { flex-wrap: wrap; }
+.moderator-shell .case-tags .case-id { margin-left: auto; }
+.moderator-shell .priority-tag.appeal { background: #3b2d18; color: #f6c978; }
+.moderator-shell .priority-tag.appeal-resolved { background: #1e352b; color: #9ce0be; }
+html[data-theme='light'] .moderator-shell .priority-tag.appeal { background: #fef3c7; color: #92400e; }
+html[data-theme='light'] .moderator-shell .priority-tag.appeal-resolved { background: #e8f6ee; color: #166534; }
+
+.case-appeal-panel { display: grid; gap: 10px; margin-top: 14px; padding: 14px; border-radius: 10px; border: 1px solid #594423; background: rgba(245, 158, 11, 0.08); }
+.case-appeal-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.case-appeal-eyebrow { display: inline-flex; align-items: center; gap: 5px; font-size: 10px; font-weight: 700; letter-spacing: .06em; color: #f6c978; }
+.case-appeal-header h3 { margin: 4px 0 0; font-size: 14px; }
+.case-appeal-badge { padding: 4px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; }
+.case-appeal-badge.is-pending { background: #3b2d18; color: #f6c978; }
+.case-appeal-badge.is-approved { background: #1d3c2d; color: #9ce0be; }
+.case-appeal-badge.is-hidden { background: #3d2226; color: #f5b3b7; }
+.case-appeal-time { margin: 0; font-size: 11px; color: var(--mod-muted, #94a3b8); }
+.case-appeal-form { display: grid; gap: 8px; }
+.case-appeal-form label { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; font-weight: 700; color: var(--ss-text-secondary, #cbd5e1); }
+.case-appeal-form label span { font-weight: 500; color: var(--mod-muted, #94a3b8); }
+.case-appeal-form textarea { width: 100%; border-radius: 8px; border: 1px solid var(--mod-border-strong, #334155); background: var(--mod-surface, #0f172a); color: var(--mod-text, #f8fafc); padding: 9px 10px; font: inherit; resize: vertical; }
+.case-appeal-form .moderator-appeal-actions button { display: inline-flex; align-items: center; gap: 6px; }
+.case-appeal-outcome { display: grid; gap: 4px; padding: 10px 12px; border-radius: 8px; background: rgba(15, 23, 42, 0.35); }
+.case-appeal-outcome p { margin: 0; font-size: 12px; line-height: 1.45; }
+.case-appeal-outcome small, .case-appeal-self-note { margin: 0; font-size: 11px; color: var(--mod-muted, #94a3b8); }
+.author-appeal-status p { margin: 4px 0 0; font-size: 12px; font-weight: 400; }
+.author-appeal-note { display: block; margin-top: 6px; font-size: 12px; color: var(--mod-muted, #64748b); }
+
+html[data-theme='light'] .case-appeal-panel { border-color: #f2cf84; background: #fff9eb; }
+html[data-theme='light'] .case-appeal-eyebrow { color: #b45309; }
+html[data-theme='light'] .case-appeal-header h3 { color: #1e293b; }
+html[data-theme='light'] .case-appeal-badge.is-pending { background: #fef3c7; color: #92400e; }
+html[data-theme='light'] .case-appeal-badge.is-approved { background: #dcfce7; color: #166534; }
+html[data-theme='light'] .case-appeal-badge.is-hidden { background: #fee2e2; color: #991b1b; }
+html[data-theme='light'] .case-appeal-form textarea { background: #ffffff; color: #0f172a; border-color: #cbd5e1; }
+html[data-theme='light'] .case-appeal-outcome { background: #ffffff; border: 1px solid #e2e8f0; }

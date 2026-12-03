@@ -858,3 +858,317 @@ def test_delete_page_guards_cleanup_and_registration_after_deleting_defaults(api
     assert cli_mod["username"] == "cli_mod"
     assert cli_mod["memberships"] == []
     assert extra_web["page"]["page_id"]
+
+
+def test_appeal_visible_to_all_page_moderators_single_appeal_per_comment_and_restore(api):
+    base_url, store = api
+    admin = _account_headers("community_admin")
+    author = _account_headers("author")
+
+    # Create target Website Page and an unrelated Website Page.
+    status, target_page_resp = _request(
+        base_url,
+        "POST",
+        "/api/admin/pages",
+        {"name": "Appeal Forum", "platform": "web", "access_mode": "open"},
+        admin,
+    )
+    assert status == 201
+    page_id = target_page_resp["page"]["page_id"]
+
+    status, other_page_resp = _request(
+        base_url,
+        "POST",
+        "/api/admin/pages",
+        {"name": "Other Forum", "platform": "web", "access_mode": "open"},
+        admin,
+    )
+    assert status == 201
+    other_page_id = other_page_resp["page"]["page_id"]
+
+    def _create_logged_in_mod(username: str, assigned_page_id: str) -> dict[str, str]:
+        create_status, created = _request(
+            base_url,
+            "POST",
+            "/api/admin/moderators",
+            {"username": username, "page_id": assigned_page_id},
+            admin,
+        )
+        assert create_status == 201
+        login_res = server.AUTH.login(email=username, password=created["temporary_password"])
+        assert login_res is not None
+        _, tmp_token = login_res
+        tmp_headers = {"Content-Type": "application/json", "Cookie": f"safespace_session={tmp_token}"}
+        chg_status, _ = _request(
+            base_url,
+            "POST",
+            "/api/auth/change-password",
+            {"current_password": created["temporary_password"], "new_password": "DemoModPassword-123"},
+            tmp_headers,
+        )
+        assert chg_status == 200
+        return tmp_headers
+
+    mod1 = _create_logged_in_mod("appeal_mod_1", page_id)
+    mod2 = _create_logged_in_mod("appeal_mod_2", page_id)
+    other_mod = _create_logged_in_mod("appeal_other_mod", other_page_id)
+
+    assert _request(base_url, "POST", "/api/pages", {"page_id": page_id}, author)[0] == 200
+    status, post_resp = _request(
+        base_url,
+        "POST",
+        f"/api/pages/{page_id}/posts",
+        {"title": "Thảo luận", "body": "Bài viết kiểm tra kháng nghị."},
+        admin,
+    )
+    assert status == 201
+    post_id = post_resp["post"]["post_id"]
+
+    # Submit two flagged comments: one will be approved (not appealable), one hidden (appealable).
+    status, approved_cmt = _request(
+        base_url,
+        "POST",
+        "/api/author/comments",
+        {"page_id": page_id, "post_id": post_id, "body": "You are an idiot. Shut up."},
+        {**author, "Idempotency-Key": "appeal-approved-1"},
+    )
+    assert status == 202
+    status, hidden_cmt = _request(
+        base_url,
+        "POST",
+        "/api/author/comments",
+        {"page_id": page_id, "post_id": post_id, "body": "You are completely stupid and useless."},
+        {**author, "Idempotency-Key": "appeal-hidden-1"},
+    )
+    assert status == 202
+    assert store.process_pending_batch() == 2
+
+    _, queue = _request(base_url, "GET", f"/api/moderation/queue?page_id={page_id}", headers=mod1)
+    cases_by_comment = {item["comment_id"]: item for item in queue["items"]}
+
+    approved_case = cases_by_comment[approved_cmt["comment_id"]]
+    assert _request(
+        base_url,
+        "POST",
+        f"/api/moderation/cases/{approved_case['case_id']}/decision",
+        {"action": "APPROVE", "reason": "OK", "explanation": "Cho hiển thị.", "expected_version": approved_case["row_version"]},
+        mod1,
+    )[0] == 200
+
+    # Approved comment cannot be appealed.
+    not_hidden_status, not_hidden_payload = _request(
+        base_url,
+        "POST",
+        "/api/author/appeals",
+        {"comment_id": approved_cmt["comment_id"], "reason": "Thử kháng nghị"},
+        author,
+    )
+    assert not_hidden_status == 409
+    assert not_hidden_payload["code"] == "COMMENT_NOT_HIDDEN"
+
+    hidden_case = cases_by_comment[hidden_cmt["comment_id"]]
+    assert _request(
+        base_url,
+        "POST",
+        f"/api/moderation/cases/{hidden_case['case_id']}/decision",
+        {"action": "HIDE", "reason": "INSULT", "explanation": "Xúc phạm.", "expected_version": hidden_case["row_version"]},
+        mod1,
+    )[0] == 200
+
+    # Author submits one appeal for the hidden comment; duplicate appeal is rejected.
+    appeal_status, appeal_created = _request(
+        base_url,
+        "POST",
+        "/api/author/appeals",
+        {"comment_id": hidden_cmt["comment_id"], "reason": "Tôi chỉ trích dẫn lại ngữ cảnh."},
+        author,
+    )
+    assert appeal_status == 201
+    appeal_id = appeal_created["appeal_id"]
+
+    dup_status, dup_payload = _request(
+        base_url,
+        "POST",
+        "/api/author/appeals",
+        {"comment_id": hidden_cmt["comment_id"], "reason": "Gửi lại lần 2"},
+        author,
+    )
+    assert dup_status == 409
+    assert dup_payload["code"] == "APPEAL_ALREADY_SUBMITTED"
+
+    # Both moderators on the Page see the appeal directly in queue and appeals list without Admin assignment.
+    for mod_headers in (mod1, mod2):
+        q_status, mod_queue = _request(base_url, "GET", f"/api/moderation/queue?page_id={page_id}", headers=mod_headers)
+        assert q_status == 200
+        case_row = next(item for item in mod_queue["items"] if item["comment_id"] == hidden_cmt["comment_id"])
+        assert case_row["appeal_id"] == appeal_id
+        assert case_row["appeal_status"] == "PENDING_ASSIGNMENT"
+        assert case_row["appeal_reason"] == "Tôi chỉ trích dẫn lại ngữ cảnh."
+
+        a_status, mod_appeals = _request(base_url, "GET", f"/api/moderation/appeals?page_id={page_id}", headers=mod_headers)
+        assert a_status == 200
+        assert [item["appeal_id"] for item in mod_appeals["items"]] == [appeal_id]
+
+    # Moderator on another Page cannot view or decide this appeal.
+    assert _request(base_url, "GET", f"/api/moderation/queue?page_id={page_id}", headers=other_mod)[0] == 403
+    assert _request(
+        base_url,
+        "POST",
+        f"/api/moderation/appeals/{appeal_id}/decision",
+        {"action": "APPROVE", "explanation": "Không thuộc Page."},
+        other_mod,
+    )[0] == 403
+
+    # Any Page moderator (here mod2) restores the comment via appeal resolution; second moderator cannot re-resolve.
+    res_status, res_payload = _request(
+        base_url,
+        "POST",
+        f"/api/moderation/appeals/{appeal_id}/decision",
+        {"action": "APPROVE", "explanation": "Đã kiểm tra ngữ cảnh và khôi phục bình luận."},
+        mod2,
+    )
+    assert res_status == 200
+    assert res_payload["outcome"] == "Approved"
+    assert res_payload["content_status"] == "PUBLISHED"
+
+    conflict_status, conflict_payload = _request(
+        base_url,
+        "POST",
+        f"/api/moderation/appeals/{appeal_id}/decision",
+        {"action": "HIDE", "explanation": "Thử ghi đè lại."},
+        mod1,
+    )
+    assert conflict_status == 409
+    assert conflict_payload["code"] == "APPEAL_ALREADY_RESOLVED"
+
+    # Author sees restored status & appeal explanation, and cannot appeal the same comment again.
+    _, author_comments = _request(base_url, "GET", "/api/author/comments", headers=author)
+    restored = next(item for item in author_comments["items"] if item["comment_id"] == hidden_cmt["comment_id"])
+    assert restored["content_status"] == "PUBLISHED"
+    assert restored["appeal_status"] == "RESOLVED"
+    assert restored["appeal_outcome"] == "Approved"
+    assert restored["appeal_explanation"] == "Đã kiểm tra ngữ cảnh và khôi phục bình luận."
+
+    with sqlite3.connect(store.db_path) as conn:
+        decisions = conn.execute(
+            "SELECT action, appeal_id FROM moderation_decisions WHERE case_id = ? ORDER BY created_at",
+            (hidden_case["case_id"],),
+        ).fetchall()
+    assert len(decisions) == 2
+    assert decisions[0] == ("Hidden", None)
+    assert decisions[1] == ("Approved", appeal_id)
+
+    # Even if an appeal outcome keeps the comment HIDE, the Author still cannot appeal that comment a second time.
+    status, hidden_cmt_2 = _request(
+        base_url,
+        "POST",
+        "/api/author/comments",
+        {"page_id": page_id, "post_id": post_id, "body": "You are an idiot loser!"},
+        {**author, "Idempotency-Key": "appeal-hidden-2"},
+    )
+    assert status == 202
+    assert store.process_pending_batch() == 1
+    _, queue2 = _request(base_url, "GET", f"/api/moderation/queue?page_id={page_id}", headers=mod1)
+    hidden_case_2 = next(item for item in queue2["items"] if item["comment_id"] == hidden_cmt_2["comment_id"])
+    assert _request(
+        base_url,
+        "POST",
+        f"/api/moderation/cases/{hidden_case_2['case_id']}/decision",
+        {"action": "HIDE", "reason": "INSULT", "explanation": "Xúc phạm lần 2.", "expected_version": hidden_case_2["row_version"]},
+        mod1,
+    )[0] == 200
+    status2, appeal2 = _request(
+        base_url,
+        "POST",
+        "/api/author/appeals",
+        {"comment_id": hidden_cmt_2["comment_id"], "reason": "Xin xem xét lại."},
+        author,
+    )
+    assert status2 == 201
+    # Original moderator (mod1) can also directly resolve an appeal on this Page.
+    assert _request(
+        base_url,
+        "POST",
+        f"/api/moderation/appeals/{appeal2['appeal_id']}/decision",
+        {"action": "HIDE", "explanation": "Giữ nguyên quyết định ẩn."},
+        mod1,
+    )[0] == 200
+    assert _request(
+        base_url,
+        "POST",
+        "/api/author/appeals",
+        {"comment_id": hidden_cmt_2["comment_id"], "reason": "Kháng nghị lại lần 2"},
+        author,
+    )[0] == 409
+
+    # Submit a third hidden comment + open appeal, then ban the Author: open appeal auto-resolves as Hidden and new appeals are blocked.
+    status, hidden_cmt_3 = _request(
+        base_url,
+        "POST",
+        "/api/author/comments",
+        {"page_id": page_id, "post_id": post_id, "body": "You are a pathetic idiot!"},
+        {**author, "Idempotency-Key": "appeal-hidden-3"},
+    )
+    assert status == 202
+    status, hidden_cmt_4 = _request(
+        base_url,
+        "POST",
+        "/api/author/comments",
+        {"page_id": page_id, "post_id": post_id, "body": "You are completely worthless trash!"},
+        {**author, "Idempotency-Key": "appeal-hidden-4"},
+    )
+    assert status == 202
+    assert store.process_pending_batch() == 2
+    _, queue3 = _request(base_url, "GET", f"/api/moderation/queue?page_id={page_id}", headers=mod1)
+    case3 = next(item for item in queue3["items"] if item["comment_id"] == hidden_cmt_3["comment_id"])
+    case4 = next(item for item in queue3["items"] if item["comment_id"] == hidden_cmt_4["comment_id"])
+    assert _request(
+        base_url,
+        "POST",
+        f"/api/moderation/cases/{case3['case_id']}/decision",
+        {"action": "HIDE", "reason": "INSULT", "explanation": "Xúc phạm lần 3.", "expected_version": case3["row_version"]},
+        mod1,
+    )[0] == 200
+    assert _request(
+        base_url,
+        "POST",
+        f"/api/moderation/cases/{case4['case_id']}/decision",
+        {"action": "HIDE", "reason": "INSULT", "explanation": "Xúc phạm lần 4.", "expected_version": case4["row_version"]},
+        mod1,
+    )[0] == 200
+    status3, appeal3 = _request(
+        base_url,
+        "POST",
+        "/api/author/appeals",
+        {"comment_id": hidden_cmt_3["comment_id"], "reason": "Mở kháng nghị trước khi bị chặn."},
+        author,
+    )
+    assert status3 == 201
+    author_user_id = case3["author_user_id"]
+    ban_status, _ = _request(
+        base_url,
+        "POST",
+        f"/api/moderation/pages/{page_id}/authors/{author_user_id}/ban",
+        {"reason": "Tái phạm nhiều lần trên Page."},
+        mod1,
+    )
+    assert ban_status == 200
+
+    _, mod_appeals_after_ban = _request(base_url, "GET", f"/api/moderation/appeals?page_id={page_id}", headers=mod2)
+    assert mod_appeals_after_ban["items"] == []
+    with sqlite3.connect(store.db_path) as conn:
+        row3 = conn.execute(
+            "SELECT status, outcome, explanation FROM moderation_appeals WHERE appeal_id = ?",
+            (appeal3["appeal_id"],),
+        ).fetchone()
+    assert row3 == ("RESOLVED", "Hidden", "Tái phạm nhiều lần trên Page.")
+
+    banned_appeal_status, banned_appeal_payload = _request(
+        base_url,
+        "POST",
+        "/api/author/appeals",
+        {"comment_id": hidden_cmt_4["comment_id"], "reason": "Thử kháng nghị khi đã bị chặn"},
+        author,
+    )
+    assert banned_appeal_status == 403
+    assert banned_appeal_payload["code"] == "PAGE_BANNED"

@@ -477,6 +477,24 @@ class AuthStore:
                 """,
                 (page_id, user_id),
             )
+            if conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'moderation_appeals'"
+            ).fetchone():
+                conn.execute(
+                    """
+                    UPDATE moderation_appeals
+                    SET status = 'RESOLVED',
+                        assigned_to = ?,
+                        outcome = 'Hidden',
+                        explanation = ?,
+                        updated_at = ?
+                    WHERE status != 'RESOLVED'
+                      AND comment_id IN (
+                          SELECT comment_id FROM comments WHERE page_id = ? AND author_user_id = ?
+                      )
+                    """,
+                    (moderator_id, clean_reason, now, page_id, user_id),
+                )
             for case in cases:
                 already_hidden = (
                     case["decision"] in {"Hidden", "HIDE"}

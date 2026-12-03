@@ -73,6 +73,7 @@ export type AuthorComment = {
   appeal_id?: string | null;
   appeal_status?: 'PENDING_ASSIGNMENT' | 'ASSIGNED' | 'RESOLVED' | null;
   appeal_outcome?: string | null;
+  appeal_explanation?: string | null;
   reviewed_at: string | null;
   status_key: string;
   status_label: string;
@@ -850,7 +851,7 @@ function AuthorCommentCard({ comment, onUpdated, onOpenPost }: { comment: Author
       });
       const payload = await response.json().catch(() => ({}));
       if (!response.ok) { setAppealNotice(payload.message || 'Chưa gửi được kháng nghị.'); return; }
-      setAppealOpen(false); setAppealReason(''); setAppealNotice('Đã gửi kháng nghị; Community Admin sẽ phân công moderator khác xem lại.');
+      setAppealOpen(false); setAppealReason(''); setAppealNotice('Đã gửi kháng nghị. Các Moderator của Page sẽ xem xét và quyết định có khôi phục bình luận hay không.');
       onUpdated();
     } catch { setAppealNotice('Không kết nối được backend.'); }
     finally { setAppealSubmitting(false); }
@@ -866,9 +867,32 @@ function AuthorCommentCard({ comment, onUpdated, onOpenPost }: { comment: Author
       )}
       <p className="author-comment-body">{comment.body}</p>
       <div className={`author-status status-${comment.status_key.toLowerCase()}`}><i />{comment.bucket === 'pending' ? 'Đang xem xét' : comment.status_key === 'HIDDEN' ? 'Bình luận đã bị ẩn' : 'Đã hiển thị'}</div>
-      {comment.moderator_decision && <div className="author-moderator-result"><strong>Quyết định moderator: {comment.status_label}</strong>{comment.decision_explanation && <p>{comment.decision_explanation}</p>}</div>}
-      {comment.appeal_status && <div className="author-appeal-status">{comment.appeal_status === 'PENDING_ASSIGNMENT' ? 'Đã gửi kháng nghị · chờ Admin phân công' : comment.appeal_status === 'ASSIGNED' ? 'Đang chờ moderator khác xem lại' : `Đã xem lại · ${comment.appeal_outcome ?? ''}`}</div>}
-      {comment.moderator_decision && !comment.appeal_id && <div className="author-appeal-actions">{appealOpen ? <form onSubmit={(event) => void submitAppeal(event)}><label htmlFor={`appeal-${comment.comment_id}`}>Vì sao bạn muốn kháng nghị quyết định này?</label><textarea id={`appeal-${comment.comment_id}`} value={appealReason} onChange={(event) => setAppealReason(event.target.value)} maxLength={2000} required placeholder="Nêu ngắn gọn ngữ cảnh hoặc lý do bạn cho rằng quyết định cần được xem lại…" /><div><button type="button" onClick={() => setAppealOpen(false)}>Hủy</button><button type="submit" disabled={appealSubmitting || !appealReason.trim()}>{appealSubmitting ? 'Đang gửi…' : 'Gửi kháng nghị'}</button></div></form> : <button type="button" onClick={() => setAppealOpen(true)}>Kháng nghị quyết định</button>}{appealNotice && <small role="status">{appealNotice}</small>}</div>}
+      {comment.moderator_decision && <div className="author-moderator-result"><strong>Quyết định moderator: {comment.status_label}</strong>{comment.decision_explanation && !(comment.appeal_status === 'RESOLVED' && comment.appeal_explanation === comment.decision_explanation) && <p>{comment.decision_explanation}</p>}</div>}
+      {comment.appeal_status && (
+        <div className="author-appeal-status">
+          <strong>
+            {comment.appeal_status === 'RESOLVED'
+              ? (comment.appeal_outcome === 'Approved' ? 'Kết quả kháng nghị: Đã khôi phục bình luận' : 'Kết quả kháng nghị: Giữ nguyên trạng thái ẩn')
+              : 'Đã gửi kháng nghị · đang chờ Moderator của Page xem xét'}
+          </strong>
+          {comment.appeal_status === 'RESOLVED' && comment.appeal_explanation && <p>{comment.appeal_explanation}</p>}
+        </div>
+      )}
+      {comment.status_key === 'HIDDEN' && comment.moderator_decision && !comment.appeal_id && (
+        <div className="author-appeal-actions">
+          {appealOpen ? (
+            <form onSubmit={(event) => void submitAppeal(event)}>
+              <label htmlFor={`appeal-${comment.comment_id}`}>Vì sao bạn muốn kháng nghị quyết định này? (Mỗi bình luận chỉ được kháng nghị 1 lần)</label>
+              <textarea id={`appeal-${comment.comment_id}`} value={appealReason} onChange={(event) => setAppealReason(event.target.value)} maxLength={2000} required placeholder="Nêu ngắn gọn ngữ cảnh hoặc lý do bạn cho rằng bình luận nên được khôi phục…" />
+              <div><button type="button" onClick={() => setAppealOpen(false)}>Hủy</button><button type="submit" disabled={appealSubmitting || !appealReason.trim()}>{appealSubmitting ? 'Đang gửi…' : 'Gửi kháng nghị'}</button></div>
+            </form>
+          ) : (
+            <button type="button" onClick={() => setAppealOpen(true)}>Kháng nghị quyết định</button>
+          )}
+          {appealNotice && <small role="status">{appealNotice}</small>}
+        </div>
+      )}
+      {comment.appeal_id && appealNotice && <small className="author-appeal-note" role="status">{appealNotice}</small>}
     </article>
   );
 }
