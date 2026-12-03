@@ -78,7 +78,7 @@ export function ModeratorDashboardPreview() {
         <section className="dd-panel" id="dd-pages" aria-labelledby="dd-pages-title">
           <header className="dd-panel-heading"><h2 id="dd-pages-title">Tổng quan Page</h2><button type="button" className="dd-quiet" aria-pressed={pageId === 'all'} onClick={() => choosePage('all')}>Tất cả Page</button></header>
           <div className="dd-table-scroll"><table className="dd-pages-table">
-            <thead><tr><th scope="col">Page</th><th scope="col">Còn chờ</th><th scope="col">Ưu tiên cao</th><th scope="col">Moderator chính</th></tr></thead>
+            <thead><tr><th scope="col">Page</th><th scope="col">Còn chờ</th><th scope="col">Ưu tiên cao</th><th scope="col">Moderator phụ trách</th></tr></thead>
             <tbody>{pages.map((page) => <tr key={page.id} className={pageId === page.id ? 'dd-row-selected' : ''}>
               <th scope="row"><button className="dd-page-link" type="button" aria-pressed={pageId === page.id} onClick={() => choosePage(page.id)}><strong>{page.name}</strong><small>{page.platform}</small><ArrowUpRight size={13} /></button></th>
               <td><b>{waiting.filter((item) => item.page === page.id).length}</b></td>

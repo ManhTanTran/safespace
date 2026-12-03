@@ -33,7 +33,7 @@ export type AuthUser = {
   username?: string | null;
   role: 'author' | 'moderator' | 'community_admin';
   roles?: ('author' | 'moderator' | 'community_admin')[];
-  memberships?: { page_id: string; page_name: string; platform: string; role: 'author' | 'moderator' | 'community_admin'; status: string; is_primary_moderator: number }[];
+  memberships?: { page_id: string; page_name: string; platform: string; role: 'author' | 'moderator' | 'community_admin'; status: string }[];
   must_change_password?: boolean;
 };
 

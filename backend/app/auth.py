@@ -151,6 +151,7 @@ class AuthStore:
                 conn.execute("ALTER TABLE pages ADD COLUMN archived_at TEXT")
             self._seed_default_pages(conn)
             self._migrate_legacy_memberships(conn)
+            conn.execute("UPDATE page_memberships SET is_primary_moderator = 0 WHERE is_primary_moderator != 0")
             self._seed_default_admin(conn)
 
     def _seed_default_admin(self, conn: sqlite3.Connection) -> None:
@@ -265,8 +266,7 @@ class AuthStore:
                 SELECT m.page_id, p.name AS page_name, p.platform, p.external_id, p.archived_at, m.role,
                        CASE WHEN m.role = 'author' AND EXISTS (
                            SELECT 1 FROM page_bans b WHERE b.page_id = m.page_id AND b.user_id = m.user_id
-                       ) THEN 'rejected' ELSE m.status END AS status,
-                       m.is_primary_moderator
+                       ) THEN 'rejected' ELSE m.status END AS status
                 FROM page_memberships m JOIN pages p ON p.page_id = m.page_id
                 WHERE m.user_id = ? AND (p.archived_at IS NULL OR m.role = 'community_admin')
                 ORDER BY p.name, m.role
@@ -317,7 +317,7 @@ class AuthStore:
                   AND (m.role != 'author' OR NOT EXISTS (
                       SELECT 1 FROM page_bans b WHERE b.page_id = m.page_id AND b.user_id = m.user_id
                   ))
-                ORDER BY m.is_primary_moderator DESC, m.created_at
+                ORDER BY m.created_at, p.name
                 """,
                 (user_id, role),
             ).fetchall()
@@ -548,7 +548,7 @@ class AuthStore:
 
     def create_page(
         self, *, name: str, platform: str, external_id: str, access_mode: str, created_by: str,
-        policy_text: str = "", primary_moderator_id: str | None = None,
+        policy_text: str = "",
     ) -> dict[str, Any]:
         clean_name = " ".join((name or "").split())
         if not 2 <= len(clean_name) <= 100:
@@ -576,17 +576,6 @@ class AuthStore:
                 ).fetchone()
                 if duplicate:
                     raise ValueError("Nguồn YouTube này đã được gắn với một Page khác.")
-            if primary_moderator_id:
-                moderator = conn.execute(
-                    """SELECT 1 FROM page_memberships m JOIN pages p ON p.page_id = m.page_id
-                       JOIN page_memberships admin_m ON admin_m.page_id = p.page_id
-                       WHERE m.user_id = ? AND m.role = 'moderator' AND m.status = 'active'
-                         AND admin_m.user_id = ? AND admin_m.role = 'community_admin' AND admin_m.status = 'active'
-                         AND p.archived_at IS NULL LIMIT 1""",
-                    (primary_moderator_id, created_by),
-                ).fetchone()
-                if moderator is None:
-                    raise ValueError("Chỉ chọn được tài khoản Moderator đang được phân công vào Page hoạt động.")
             conn.execute(
                 "INSERT INTO pages (page_id, name, platform, external_id, policy_text, access_mode, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                 (page_id, clean_name, platform, normalized_external_id[:300], clean_policy, access_mode, created_by, now),
@@ -595,11 +584,6 @@ class AuthStore:
                 "INSERT INTO page_memberships (user_id, page_id, role, status, created_at) VALUES (?, ?, 'community_admin', 'active', ?)",
                 (created_by, page_id, now),
             )
-            if primary_moderator_id:
-                conn.execute(
-                    "INSERT INTO page_memberships (user_id, page_id, role, status, is_primary_moderator, created_at) VALUES (?, ?, 'moderator', 'active', 1, ?)",
-                    (primary_moderator_id, page_id, now),
-                )
             row = conn.execute("SELECT * FROM pages WHERE page_id = ?", (page_id,)).fetchone()
         return dict(row)
 
@@ -647,7 +631,7 @@ class AuthStore:
             )
         return True
 
-    def assign_membership(self, *, user_id: str, page_id: str, role: str, is_primary: bool = False) -> None:
+    def assign_membership(self, *, user_id: str, page_id: str, role: str) -> None:
         if role not in {"author", "moderator"}:
             raise ValueError("Chỉ có thể phân công Author hoặc Moderator qua màn hình Page.")
         now = _format_time(_utc_now())
@@ -665,15 +649,13 @@ class AuthStore:
                 (page_id, user_id),
             ).fetchone():
                 raise ValueError("Author này đã bị chặn khỏi Page.")
-            if role == "moderator" and is_primary:
-                conn.execute("UPDATE page_memberships SET is_primary_moderator = 0 WHERE page_id = ?", (page_id,))
             conn.execute(
                 """
                 INSERT INTO page_memberships (user_id, page_id, role, status, is_primary_moderator, created_at)
-                VALUES (?, ?, ?, 'active', ?, ?)
-                ON CONFLICT(user_id, page_id, role) DO UPDATE SET status = 'active', is_primary_moderator = excluded.is_primary_moderator
+                VALUES (?, ?, ?, 'active', 0, ?)
+                ON CONFLICT(user_id, page_id, role) DO UPDATE SET status = 'active', is_primary_moderator = 0
                 """,
-                (user_id, page_id, role, int(is_primary and role == "moderator"), now),
+                (user_id, page_id, role, now),
             )
 
     def list_users(self, managed_page_ids: list[str]) -> list[dict[str, Any]]:
@@ -695,8 +677,7 @@ class AuthStore:
             for row in rows:
                 memberships = conn.execute(
                     f"""
-                    SELECT m.page_id, p.name AS page_name, p.platform, p.archived_at, m.role, m.status,
-                           m.is_primary_moderator
+                    SELECT m.page_id, p.name AS page_name, p.platform, p.archived_at, m.role, m.status
                     FROM page_memberships m JOIN pages p ON p.page_id = m.page_id
                     WHERE m.user_id = ? AND m.page_id IN ({placeholders})
                     ORDER BY p.name, m.role
@@ -758,9 +739,9 @@ class AuthStore:
                 """
                 SELECT u.user_id, u.display_name, u.email,
                        u.username, COALESCE(NULLIF(u.username, ''), u.email) AS account_name,
-                       m.role, m.status, m.is_primary_moderator
+                       m.role, m.status
                 FROM page_memberships m JOIN auth_users u ON u.user_id = m.user_id
-                WHERE m.page_id = ? ORDER BY m.role, m.is_primary_moderator DESC, u.display_name
+                WHERE m.page_id = ? ORDER BY m.role, u.display_name COLLATE NOCASE
                 """, (page_id,)
             ).fetchall()
         return [
@@ -871,7 +852,7 @@ class AuthStore:
         return payload
 
     def create_moderator_for_page(
-        self, *, username: str, display_name: str, password: str, page_id: str, is_primary: bool = False
+        self, *, username: str, display_name: str, password: str, page_id: str
     ) -> dict[str, Any]:
         clean_username = self._clean_username(username)
         if not clean_username:
@@ -899,14 +880,12 @@ class AuthStore:
                 "INSERT INTO auth_users (user_id, email, username, display_name, password_hash, role, created_at, must_change_password) VALUES (?, ?, ?, ?, ?, 'moderator', ?, 1)",
                 (user_id, clean_email, clean_username, clean_name, self._hash_password(password), now),
             )
-            if is_primary:
-                conn.execute("UPDATE page_memberships SET is_primary_moderator = 0 WHERE page_id = ?", (page_id,))
             conn.execute(
                 """
                 INSERT INTO page_memberships (user_id, page_id, role, status, is_primary_moderator, created_at)
-                VALUES (?, ?, 'moderator', 'active', ?, ?)
+                VALUES (?, ?, 'moderator', 'active', 0, ?)
                 """,
-                (user_id, page_id, int(bool(is_primary)), now),
+                (user_id, page_id, now),
             )
             row = conn.execute("SELECT * FROM auth_users WHERE user_id = ?", (user_id,)).fetchone()
             payload = self._user_payload(conn, row)

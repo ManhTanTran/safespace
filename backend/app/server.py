@@ -291,21 +291,20 @@ class SafeSpaceRequestHandler(BaseHTTPRequestHandler):
                 page = AUTH.get_page(page_id)
                 if page is None:
                     continue
-                primary = next((
-                    member for member in AUTH.list_page_members(page_id)
-                    if member["role"] == "moderator"
-                    and member["status"] == "active"
-                    and bool(member["is_primary_moderator"])
-                ), None)
+                moderators = [
+                    {
+                        "user_id": str(member["user_id"]),
+                        "display_name": str(member["display_name"]),
+                    }
+                    for member in AUTH.list_page_members(page_id)
+                    if member["role"] == "moderator" and member["status"] == "active"
+                ]
                 items.append({
                     "page_id": page_id,
                     "page_name": str(page["name"]),
                     "platform": str(page["platform"]),
                     "pending_comments": open_counts.get(page_id, 0),
-                    "primary_moderator": ({
-                        "user_id": str(primary["user_id"]),
-                        "display_name": str(primary["display_name"]),
-                    } if primary else None),
+                    "moderators": moderators,
                 })
             self._send_json(200, {"items": items})
             return
@@ -626,7 +625,6 @@ class SafeSpaceRequestHandler(BaseHTTPRequestHandler):
                     access_mode=str(body.get("access_mode", "open")),
                     policy_text=str(body.get("policy_text", "")),
                     created_by=str(admin["user_id"]),
-                    primary_moderator_id=str(body.get("primary_moderator_id") or "").strip() or None,
                 )
             except ValueError as exc:
                 self._send_json(422, {"code": "INVALID_PAGE", "message": str(exc)})
@@ -772,7 +770,6 @@ class SafeSpaceRequestHandler(BaseHTTPRequestHandler):
                     user_id=str(body.get("user_id", "")),
                     page_id=page_id,
                     role=role,
-                    is_primary=bool(body.get("is_primary", False)),
                 )
             except PageArchivedError as exc:
                 self._send_json(409, {"code": "PAGE_ARCHIVED", "message": str(exc)})
@@ -851,7 +848,6 @@ class SafeSpaceRequestHandler(BaseHTTPRequestHandler):
                     display_name=str(body.get("display_name") or username),
                     password=temporary_password,
                     page_id=page_id,
-                    is_primary=bool(body.get("is_primary", False)),
                 )
             except PageArchivedError as exc:
                 self._send_json(409, {"code": "PAGE_ARCHIVED", "message": str(exc)})

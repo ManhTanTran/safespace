@@ -138,7 +138,7 @@ type ModeratorPageSummary = {
   page_name: string;
   platform: string;
   pending_comments: number;
-  primary_moderator: { user_id: string; display_name: string } | null;
+  moderators: { user_id: string; display_name: string }[];
 };
 
 type FeedComment = {
@@ -1056,7 +1056,7 @@ function ModeratorWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUser; 
             <div className="moderator-page-overview-heading">
               <div>
                 <h2 id="moderator-page-overview-title">Tổng quan các Page được giao</h2>
-                <p>Số case đang chờ moderator quyết định và người được giao làm moderator chính.</p>
+                <p>Số case đang chờ moderator quyết định và các moderator phụ trách Page.</p>
               </div>
               <span className="moderator-page-overview-total" role="status" aria-live="polite" aria-atomic="true">
                 {pageSummaryLoading ? 'Đang cập nhật' : pageSummaryError ? 'Số liệu chưa cập nhật' : `${totalPendingCommentsAcrossPages} bình luận chờ · ${pageSummaries.length} Page`}
@@ -1068,11 +1068,11 @@ function ModeratorWorkspace({ user, onLogout, onSwitchRole }: { user: AuthUser; 
                 : pageSummaries.length === 0 ? <div className="moderator-page-overview-empty">Chưa được phân công vào Page nào.</div>
                   : <div className="moderator-page-overview-scroll" role="region" aria-label="Bảng tổng quan Page; có thể cuộn ngang trên màn hình nhỏ" tabIndex={0}>
                     <table className="moderator-page-overview-table">
-                      <thead><tr><th scope="col">Page</th><th scope="col">Còn chờ xem xét</th><th scope="col">Moderator chính</th></tr></thead>
+                      <thead><tr><th scope="col">Page</th><th scope="col">Còn chờ xem xét</th><th scope="col">Moderator phụ trách</th></tr></thead>
                       <tbody>{pageSummaries.map((summary) => <tr key={summary.page_id} className={summary.page_id === activePageId ? 'current-page' : ''}>
                         <td><div className="moderator-overview-page-cell"><button type="button" onClick={() => setActivePageId(summary.page_id)} aria-current={summary.page_id === activePageId ? 'page' : undefined}>{summary.page_name}</button><span>{platformLabel(summary.platform)}</span>{summary.page_id === activePageId && <small className="moderator-overview-current">Đang xem</small>}</div></td>
                         <td><span className={`moderator-open-count ${summary.pending_comments > 0 ? 'has-open' : 'is-clear'}`}>{summary.pending_comments}</span><small>bình luận cần duyệt</small></td>
-                        <td>{summary.primary_moderator ? <div className="moderator-primary-cell"><strong>{summary.primary_moderator.display_name}</strong></div> : <span className="moderator-primary-missing">Chưa chỉ định</span>}</td>
+                        <td>{summary.moderators?.length ? <div className="moderator-assigned-cell">{summary.moderators.map((member) => <span className="moderator-assigned-chip" key={member.user_id}>{member.display_name}</span>)}</div> : <span className="moderator-primary-missing">Chưa phân công</span>}</td>
                       </tr>)}</tbody>
                     </table>
                   </div>}

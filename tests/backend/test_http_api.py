@@ -165,7 +165,7 @@ def test_locked_page_from_join_request_to_author_receiving_moderator_decision(ap
     assert status == 201
     page_id = created["page"]["page_id"]
     status, _ = _request(base_url, "POST", f"/api/admin/pages/{page_id}/members", {
-        "user_id": moderator_id, "role": "moderator", "is_primary": True,
+        "user_id": moderator_id, "role": "moderator",
     }, admin)
     assert status == 200
 
@@ -214,7 +214,8 @@ def test_locked_page_from_join_request_to_author_receiving_moderator_decision(ap
     _, summary = _request(base_url, "GET", "/api/moderation/pages/summary", headers=moderator)
     row = next(row for row in summary["items"] if row["page_id"] == page_id)
     assert row["pending_comments"] == 1
-    assert row["primary_moderator"]["user_id"] == moderator_id
+    assert "primary_moderator" not in row
+    assert [member["user_id"] for member in row["moderators"]] == [moderator_id]
     assert _request(base_url, "GET", "/api/moderation/queue?page_id=page-community-demo", headers=moderator)[0] == 403
     queue_path = f"/api/moderation/queue?page_id={page_id}"
     assert _request(base_url, "GET", queue_path, headers=admin)[0] == 403
@@ -272,7 +273,7 @@ def test_website_posts_permissions_and_post_scoped_author_comments(api):
     status, web2 = _request(base_url, "POST", "/api/admin/pages", {"name": "Website 2", "platform": "web", "access_mode": "open"}, admin)
     assert status == 201
     web2_id = web2["page"]["page_id"]
-    status, _ = _request(base_url, "POST", f"/api/admin/pages/{web1_id}/members", {"user_id": moderator_id, "role": "moderator", "is_primary": True}, admin)
+    status, _ = _request(base_url, "POST", f"/api/admin/pages/{web1_id}/members", {"user_id": moderator_id, "role": "moderator"}, admin)
     assert status == 200
 
     # Non-website Page (YouTube) rejects post creation.
@@ -362,7 +363,7 @@ def test_website_posts_permissions_and_post_scoped_author_comments(api):
     assert by_id[post_b["post_id"]]["comment_count"] == 1
 
 
-def test_page_creation_platforms_duplicate_youtube_and_primary_moderator(api):
+def test_page_creation_platforms_duplicate_youtube_and_equal_moderators(api):
     base_url, _ = api
     admin = _account_headers("community_admin")
     moderator = _account_headers("moderator")
@@ -411,44 +412,82 @@ def test_page_creation_platforms_duplicate_youtube_and_primary_moderator(api):
     assert status == 422
     assert dup_yt["code"] == "INVALID_PAGE"
 
-    # Assigning a valid active moderator as primary at Page creation succeeds; invalid ID fails.
+    # Multiple Moderators assigned to the same Page have equal standing (even if legacy is_primary is sent).
     status, web_page = _request(
         base_url,
         "POST",
         "/api/admin/pages",
         {
-            "name": "Web With Primary",
+            "name": "Web Equal Moderators",
             "platform": "web",
             "access_mode": "open",
-            "primary_moderator_id": moderator_id,
         },
         admin,
     )
     assert status == 201
     web_page_id = web_page["page"]["page_id"]
 
-    status, members = _request(base_url, "GET", f"/api/admin/pages/{web_page_id}/members", headers=admin)
-    assert status == 200
-    primary = next(
-        member for member in members["items"]
-        if member["user_id"] == moderator_id and member["role"] == "moderator"
-    )
-    assert bool(primary["is_primary_moderator"]) is True
-
-    status, bad_primary = _request(
+    status, _ = _request(
         base_url,
         "POST",
-        "/api/admin/pages",
+        f"/api/admin/pages/{web_page_id}/members",
+        {"user_id": moderator_id, "role": "moderator", "is_primary": True},
+        admin,
+    )
+    assert status == 200
+
+    mod2_created = server.AUTH.create_account(
+        email="mod2@flow.test",
+        display_name="Moderator Two",
+        password="DemoTest-Password123",
+        role="moderator",
+        auto_assign=False,
+    )
+    moderator2_id = mod2_created["user_id"]
+    _, mod2_token = server.AUTH.login(email="mod2@flow.test", password="DemoTest-Password123")
+    moderator2 = {"Content-Type": "application/json", "Cookie": f"safespace_session={mod2_token}"}
+
+    status, _ = _request(
+        base_url,
+        "POST",
+        f"/api/admin/pages/{web_page_id}/members",
+        {"user_id": moderator2_id, "role": "moderator", "is_primary": False},
+        admin,
+    )
+    assert status == 200
+
+    status, mod3_created = _request(
+        base_url,
+        "POST",
+        "/api/admin/moderators",
         {
-            "name": "Web Invalid Primary",
-            "platform": "web",
-            "access_mode": "open",
-            "primary_moderator_id": "usr-nonexistent",
+            "username": "moderator_three",
+            "display_name": "Moderator Three",
+            "page_id": web_page_id,
+            "is_primary": True,
         },
         admin,
     )
-    assert status == 422
-    assert bad_primary["code"] == "INVALID_PAGE"
+    assert status == 201
+    moderator3_id = mod3_created["user"]["user_id"]
+
+    status, members = _request(base_url, "GET", f"/api/admin/pages/{web_page_id}/members", headers=admin)
+    assert status == 200
+    assigned_mods = [member for member in members["items"] if member["role"] == "moderator"]
+    assert {member["user_id"] for member in assigned_mods} == {moderator_id, moderator2_id, moderator3_id}
+    assert all("is_primary_moderator" not in member for member in assigned_mods)
+
+    _, summary1 = _request(base_url, "GET", "/api/moderation/pages/summary", headers=moderator)
+    _, summary2 = _request(base_url, "GET", "/api/moderation/pages/summary", headers=moderator2)
+    row1 = next(row for row in summary1["items"] if row["page_id"] == web_page_id)
+    row2 = next(row for row in summary2["items"] if row["page_id"] == web_page_id)
+    assert "primary_moderator" not in row1
+    assert "primary_moderator" not in row2
+    assert {member["user_id"] for member in row1["moderators"]} == {moderator_id, moderator2_id, moderator3_id}
+    assert row1["moderators"] == row2["moderators"]
+
+    assert _request(base_url, "GET", f"/api/moderation/queue?page_id={web_page_id}", headers=moderator)[0] == 200
+    assert _request(base_url, "GET", f"/api/moderation/queue?page_id={web_page_id}", headers=moderator2)[0] == 200
 
 
 def test_archive_restore_blocks_writes_appeals_orphan_moderators_and_pauses_workers(api):
@@ -472,7 +511,7 @@ def test_archive_restore_blocks_writes_appeals_orphan_moderators_and_pauses_work
         base_url,
         "POST",
         f"/api/admin/pages/{page_id}/members",
-        {"user_id": moderator_id, "role": "moderator", "is_primary": True},
+        {"user_id": moderator_id, "role": "moderator"},
         admin,
     )[0] == 200
     assert _request(base_url, "POST", "/api/pages", {"page_id": page_id}, author)[0] == 200
